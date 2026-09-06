@@ -96,6 +96,7 @@ struct ChannelShared
     juce::RangedAudioParameter* profileParam = nullptr;
     juce::RangedAudioParameter* sensParam = nullptr;
     juce::RangedAudioParameter* speedParam = nullptr;
+    juce::RangedAudioParameter* phaseParam = nullptr;
 
     juce::String displayName() const;
     bool isAutomationOn() const { return automationOn != nullptr && automationOn->load() > 0.5f; }

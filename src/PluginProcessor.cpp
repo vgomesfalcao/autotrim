@@ -96,6 +96,7 @@ AutoTrimProcessor::AutoTrimProcessor()
     shared->profileParam = apvts.getParameter("profile");
     shared->sensParam = apvts.getParameter("sens");
     shared->speedParam = apvts.getParameter("speed");
+    shared->phaseParam = apvts.getParameter("phase");
 }
 
 AutoTrimProcessor::~AutoTrimProcessor()

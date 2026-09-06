@@ -77,42 +77,26 @@ namespace
 
     // Small per-row "regulate this channel" button (panel + compact rows).
     // Always available: this channel's own measurement never depends on
-    // whether a mass batch or another channel is currently measuring.
-    // finishInsteadOfCancel: while measuring a drum channel, tapping it ends
-    // the listening window now (keeping whatever was captured) instead of
-    // discarding the capture — used in the compact view, where there's no
-    // room for a separate finish/cancel pair and "wrap this up, it played"
-    // is the more useful glance-and-tap action during a show. The full panel
-    // row keeps true cancel here and gets a separate "Fim" button instead.
-    void styleRegButton(juce::TextButton& button, const std::shared_ptr<ChannelShared>& shared,
-                        bool finishInsteadOfCancel = false)
+    // whether a mass batch or another channel is currently measuring. Real
+    // start/cancel everywhere now — the fast-start/finish-now pair lives in
+    // the separate, dual-purpose quickButton next to it in every view.
+    void styleRegButton(juce::TextButton& button, const std::shared_ptr<ChannelShared>& shared)
     {
         button.setButtonText("Reg");
         button.setColour(juce::TextButton::buttonColourId, colours::cardOutline);
         button.setColour(juce::TextButton::textColourOffId, colours::text);
-        button.onClick = [shared, finishInsteadOfCancel]
+        button.onClick = [shared]
         {
-            const bool drumChannel =
-                shared->profile != nullptr && dsp::profileFor((int) shared->profile->load()).hitBased;
             if (shared->measuring.load())
-            {
-                if (finishInsteadOfCancel && drumChannel)
-                    measurement::finishChannelNow(shared);
-                else
-                    measurement::cancelChannel(shared);
-            }
+                measurement::cancelChannel(shared);
             else
                 measurement::startChannel(shared, registry::measDurationS.load());
         };
     }
 
-    void refreshRegButton(juce::TextButton& button, const ChannelShared& shared,
-                          bool finishInsteadOfCancel = false)
+    void refreshRegButton(juce::TextButton& button, const ChannelShared& shared)
     {
-        const bool mine = shared.measuring.load();
-        const bool drumChannel =
-            shared.profile != nullptr && dsp::profileFor((int) shared.profile->load()).hitBased;
-        button.setButtonText(mine ? (finishInsteadOfCancel && drumChannel ? "Fim" : "X") : "Reg");
+        button.setButtonText(shared.measuring.load() ? "X" : "Reg");
         button.setEnabled(true);
     }
 
@@ -808,6 +792,8 @@ PanelRow::PanelRow(std::shared_ptr<ChannelShared> channel) : shared(std::move(ch
 
     automationToggle.onClick = [this]
     { writeBoolParam(shared->automationParam, automationToggle.getToggleState()); };
+    phaseToggle.onClick = [this]
+    { writeBoolParam(shared->phaseParam, phaseToggle.getToggleState()); };
 
     presets::fillComboBox(presetBox);
     presetBox.onChange = [this]
@@ -833,8 +819,8 @@ PanelRow::PanelRow(std::shared_ptr<ChannelShared> channel) : shared(std::move(ch
 
     for (auto* c : std::initializer_list<juce::Component*> {
              &nameLabel, &profileLabel, &meter, &outMeter, &regButton, &quickButton,
-             &presetBox, &trimKnob, &automationToggle, &statusLabel, &moveUpButton,
-             &moveDownButton })
+             &presetBox, &trimKnob, &automationToggle, &phaseToggle, &statusLabel,
+             &moveUpButton, &moveDownButton })
         addAndMakeVisible(c);
     quickButton.setButtonText(utf8("Rápido"));
 }
@@ -867,6 +853,8 @@ void PanelRow::resized()
     statusLabel.setBounds(r.removeFromRight(116));
     r.removeFromRight(10);
     automationToggle.setBounds(r.removeFromRight(30).withSizeKeepingCentre(26, 26));
+    r.removeFromRight(4);
+    phaseToggle.setBounds(r.removeFromRight(26).withSizeKeepingCentre(20, 20));
     r.removeFromRight(12);
     trimKnob.setBounds(r.removeFromRight(96).reduced(0, 6));
     r.removeFromRight(14);
@@ -935,6 +923,8 @@ void PanelRow::refresh()
 
     const bool automationOn = shared->isAutomationOn();
     automationToggle.setToggleState(automationOn, juce::dontSendNotification);
+    phaseToggle.setToggleState(shared->phaseOn != nullptr && shared->phaseOn->load() > 0.5f,
+                               juce::dontSendNotification);
     refreshRegButton(regButton, *shared);
     const bool drumProfile = dsp::profileFor((int) shared->profile->load()).hitBased;
     const bool measuringNow = shared->measuring.load();
@@ -1006,30 +996,49 @@ MiniPanelRow::MiniPanelRow(std::shared_ptr<ChannelShared> channel) : shared(std:
     // knob to fight with (that lives in the full panel or the channel view).
     gainLabel.setFont(juce::Font(juce::FontOptions(12.5f, juce::Font::bold)));
     gainLabel.setJustificationType(juce::Justification::centredRight);
-    // Compact view, drum channel measuring: tapping ends the window now
-    // instead of discarding the capture (true cancel lives in the full panel).
-    styleRegButton(regButton, shared, true);
+    // Real cancel here (like the full panel row): "Fim" moved to its own
+    // quickButton below, so Reg/X keeps its usual meaning everywhere.
+    styleRegButton(regButton, shared);
 
-    // Quick include/exclude from "Regular ganhos de todos os canais" without
-    // leaving the compact view — e.g. a channel that's off for this song.
+    quickButton.setColour(juce::TextButton::buttonColourId, colours::cardOutline);
+    quickButton.setColour(juce::TextButton::textColourOffId, colours::accent);
+    quickButton.onClick = [this]
+    {
+        if (shared->measuring.load())
+            measurement::finishChannelNow(shared); // only shown for a drum channel
+        else
+            measurement::startChannelFast(shared);
+    };
+
+    // Quick include/exclude from "Regular ganhos de todos os canais", and
+    // polarity invert, without leaving the compact view — e.g. a channel
+    // that's off for this song, or a mic wired backwards.
     automationToggle.onClick = [this]
     { writeBoolParam(shared->automationParam, automationToggle.getToggleState()); };
+    phaseToggle.onClick = [this]
+    { writeBoolParam(shared->phaseParam, phaseToggle.getToggleState()); };
 
     addAndMakeVisible(nameLabel);
     addAndMakeVisible(gainLabel);
     addAndMakeVisible(outMeter);
     addAndMakeVisible(regButton);
+    addAndMakeVisible(quickButton);
     addAndMakeVisible(automationToggle);
+    addAndMakeVisible(phaseToggle);
+    quickButton.setButtonText(utf8("Rápido"));
 }
 
 void MiniPanelRow::resized()
 {
     auto r = getLocalBounds().reduced(2);
-    automationToggle.setBounds(r.removeFromLeft(20).withSizeKeepingCentre(18, 18));
-    nameLabel.setBounds(r.removeFromLeft(60));
-    regButton.setBounds(r.removeFromRight(42).reduced(0, 2));
+    phaseToggle.setBounds(r.removeFromLeft(16).withSizeKeepingCentre(14, 14));
+    automationToggle.setBounds(r.removeFromLeft(16).withSizeKeepingCentre(14, 14));
+    nameLabel.setBounds(r.removeFromLeft(46));
+    regButton.setBounds(r.removeFromRight(34).reduced(0, 2));
+    r.removeFromRight(4);
+    quickButton.setBounds(r.removeFromRight(38).reduced(0, 2));
     r.removeFromRight(6);
-    gainLabel.setBounds(r.removeFromLeft(52));
+    gainLabel.setBounds(r.removeFromLeft(46));
     r.removeFromLeft(4);
     outMeter.setBounds(r.reduced(0, 4));
 }
@@ -1038,7 +1047,15 @@ void MiniPanelRow::refresh()
 {
     nameLabel.setText(shared->displayName(), juce::dontSendNotification);
     automationToggle.setToggleState(shared->isAutomationOn(), juce::dontSendNotification);
-    refreshRegButton(regButton, *shared, true);
+    phaseToggle.setToggleState(shared->phaseOn != nullptr && shared->phaseOn->load() > 0.5f,
+                               juce::dontSendNotification);
+    refreshRegButton(regButton, *shared);
+    const bool drumProfile = dsp::profileFor((int) shared->profile->load()).hitBased;
+    const bool measuringNow = shared->measuring.load();
+    // Idle: "Rápido" (fast fixed duration), any profile. Measuring a drum
+    // channel: "Fim" (ends it now). Measuring anything else: hidden.
+    quickButton.setVisible(! measuringNow || drumProfile);
+    quickButton.setButtonText(measuringNow ? utf8("Fim") : utf8("Rápido"));
     // Red name = overload protection engaged on this channel.
     nameLabel.setColour(juce::Label::textColourId,
                         shared->protectionActive.load() ? colours::meterHigh : colours::text);

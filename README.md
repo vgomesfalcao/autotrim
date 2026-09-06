@@ -67,7 +67,7 @@ Vale só no modo **média** (o modo pico já calibra pelo mais alto). Depois de 
 ### Regulagem individual e reset
 
 - Além do "Regular ganhos de todos os canais", há regulagem individual: botão **"Regular ganho"** no plugin do canal e botão **"Reg"** em cada linha do painel/modo compacto. Numa medição de bateria em andamento, o mesmo botão vira **"Concluir agora"** e encerra a janela na hora com o que já foi capturado.
-- **"Regular rápido"** (plugin do canal) / **"Rápido"** (linha do painel) — mede numa janela curta fixa (2 s contínuo, 15 s bateria) em vez da configurada no painel. Para fontes que respondem com frequência (bumbo, voz, e outras onde o sinal chega rápido e repetido), a janela padrão é tempo desperdiçado; esse botão mede rápido mesmo assim. Some durante uma medição em andamento que não seja de bateria (aí só "Cancelar" está disponível).
+- **"Regular rápido"** (plugin do canal) / **"Rápido"** (linha do painel e modo compacto) — mede numa janela curta fixa (2 s contínuo, 5 s bateria) em vez da configurada no painel. Para fontes que respondem com frequência (bumbo, caixa, voz, e outras onde o sinal chega rápido e repetido), a janela padrão é tempo desperdiçado; esse botão mede rápido mesmo assim. Some durante uma medição em andamento que não seja de bateria (aí só "Cancelar" está disponível).
 - O botão **"Zerar ganhos"** no painel coloca o Ganho de todos os canais em 0 dB e limpa rider/AGC/proteção (com **confirmação**, para um clique errado não apagar a calibração no meio da live).
 
 ## Modos automáticos ao vivo
@@ -109,7 +109,7 @@ Desligável em Avançado. Se a saída passar de **0 dBFS** (clip digital real) *
 - **Lista de canais** — nível de entrada (pré-trim) ao vivo, trim atual, perfil do rider e toggle de automação de cada canal. O medidor de entrada **não tem peak-hold**; a leitura numérica fica em uma **calha escura fixa à direita da barra**.
 - **Ordem** — definida pelas setinhas **▲▼**, salva por canal (ver [Ordem da lista](#ordem-da-lista)).
 - **Reset** — "Zerar ganhos" (com confirmação) zera o Ganho de todos os canais e limpa rider/AGC/proteção.
-- **Modo compacto** — mostra o Ganho calibrado de cada canal como **valor somente leitura** (sem knob — é uma tela para acompanhar a live, não para ajustar), em amarelo quando o AGC está corrigindo, com o nome em vermelho quando o Clip Guard atua.
+- **Modo compacto** — mostra o Ganho calibrado de cada canal como **valor somente leitura** (sem knob — é uma tela para acompanhar a live, não para ajustar), em amarelo quando o AGC está corrigindo, com o nome em vermelho quando o Clip Guard atua. Cada linha também tem os toggles de **Automação** e **Fase invertida**, e os botões **Reg/X** (regular/cancelar) e **Rápido/Fim** (regulagem rápida / concluir agora em bateria) — a mesma regulagem individual do painel completo, sem precisar expandir.
 
 ## Avançado (parâmetros por canal)
 

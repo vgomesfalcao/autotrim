@@ -154,7 +154,7 @@ private:
     juce::ArrowButton moveDownButton { "down", 0.25f, colours::subtext };
     juce::Slider trimKnob;
     juce::ComboBox presetBox;
-    juce::ToggleButton automationToggle;
+    juce::ToggleButton automationToggle, phaseToggle;
 };
 
 // Compact-panel row: name, calibrated Ganho value (read-only, no knob — this
@@ -172,9 +172,15 @@ private:
     juce::Label nameLabel, gainLabel;
     MeterBar outMeter;
     juce::TextButton regButton;
-    // Quick include/exclude from "Regular ganhos de todos os canais" without
-    // leaving the compact view — mirrors PanelRow's automationToggle.
-    juce::ToggleButton automationToggle;
+    // Dual-purpose, state-driven like the full panel row's: idle shows
+    // "Rápido" (fast fixed duration/window); measuring a drum channel shows
+    // "Fim" (ends it now — real cancel, discarding the capture, stays on
+    // regButton's "X").
+    juce::TextButton quickButton;
+    // Quick include/exclude from "Regular ganhos de todos os canais", and
+    // polarity invert, without leaving the compact view — mirror the full
+    // panel row's automationToggle/phaseToggle.
+    juce::ToggleButton automationToggle, phaseToggle;
 };
 
 // Minimal panel for piloting the live show: measure button + one meter per

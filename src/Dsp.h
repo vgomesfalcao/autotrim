@@ -18,8 +18,8 @@ constexpr float kDefaultMeasDurationS = 5.0f;
 // voice) that the default window is unnecessarily long to get a
 // representative peak. An explicit second action, not a replacement for the
 // configured default (which stays right for sparser sources like a tom).
-constexpr float kFastMeasDurationS = 2.0f;    // continuous profiles
-constexpr float kFastMeasDrumWindowS = 15.0f; // drum profiles
+constexpr float kFastMeasDurationS = 2.0f;   // continuous profiles
+constexpr float kFastMeasDrumWindowS = 5.0f; // drum profiles
 // Hard limit of the trim host parameter; the panel's editable clamp acts
 // within this range. Weak sources can need +40 dB or more of make-up.
 constexpr float kTrimParamRangeDb = 60.0f;
