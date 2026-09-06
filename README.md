@@ -66,7 +66,8 @@ Vale só no modo **média** (o modo pico já calibra pelo mais alto). Depois de 
 
 ### Regulagem individual e reset
 
-- Além do "Regular ganhos de todos os canais", há regulagem individual: botão **"Regular ganho"** no plugin do canal e botão **"Reg"** em cada linha do painel/modo compacto. Numa medição de bateria em andamento, o botão **"Concluir agora"** encerra a janela na hora com o que já foi capturado.
+- Além do "Regular ganhos de todos os canais", há regulagem individual: botão **"Regular ganho"** no plugin do canal e botão **"Reg"** em cada linha do painel/modo compacto. Numa medição de bateria em andamento, o mesmo botão vira **"Concluir agora"** e encerra a janela na hora com o que já foi capturado.
+- **"Regular rápido"** (plugin do canal) / **"Rápido"** (linha do painel) — mede numa janela curta fixa (2 s contínuo, 15 s bateria) em vez da configurada no painel. Para fontes que respondem com frequência (bumbo, voz, e outras onde o sinal chega rápido e repetido), a janela padrão é tempo desperdiçado; esse botão mede rápido mesmo assim. Some durante uma medição em andamento que não seja de bateria (aí só "Cancelar" está disponível).
 - O botão **"Zerar ganhos"** no painel coloca o Ganho de todos os canais em 0 dB e limpa rider/AGC/proteção (com **confirmação**, para um clique errado não apagar a calibração no meio da live).
 
 ## Modos automáticos ao vivo
@@ -124,6 +125,7 @@ A seção **Avançado** (fechada por padrão no plugin do canal) concentra o que
 | **Clip Guard** | ligado | Corte automático quando a saída clipa (0 dBFS, 5×/3 s), corte máximo −12 dB. |
 | **AGC** | desligado | Correção automática de mudanças permanentes de nível do programa. |
 | **Medir pelo pico mais alto (em vez da média)** | ligado | Calibra pelo pico máximo capturado; desligado, calibra pela média dos picos. |
+| **Inverter fase (polaridade)** | desligado | Inverte o sinal do canal (troca o sinal de cada amostra) antes de qualquer outra coisa — medição, rider, medidores, tudo lê o valor absoluto, então nada disso muda. Para mic com o cabo invertido ou alinhar fase com outra fonte do mesmo instrumento (ex.: cima/baixo da caixa). |
 
 ## Build no Linux (via Docker)
 
@@ -183,6 +185,7 @@ trajetória por bloco (entrada, saída, trim, rider, AGC, clip) para plotar.
 
 ## Limitações conhecidas
 
+- **"Regular rápido" em modo pico pode calibrar levemente mais quente que a janela cheia**: com menos tempo de captura, o pico mais alto real da fonte pode ainda não ter acontecido, então o pico visto até ali fica um pouco abaixo do verdadeiro e o ganho aplicado fica um pouco acima do que a janela completa aplicaria (testado: ~1.4 dB de diferença numa voz). Para fontes que respondem com frequência (bumbo, voz) isso tende a ser pequeno; para calibração mais conservadora, use "Regular ganho" (janela completa).
 - O painel enxerga apenas instâncias carregadas **no mesmo processo** do host. Funciona no Logic (AUv2 in-process, padrão), Reaper, Bitwig etc.; não funciona se o host isolar plugins em processos separados (sandbox AUv3, "separate process" do Bitwig).
 - Waves eMotion LV1 não aceita plugins de terceiros; para uso ao vivo, uma opção é o Waves SuperRack Performer (VST3).
 - A armagem relativa da medição de bateria depende de o vazamento sustentado ficar pelo menos ~15 dB abaixo do toque direto no próprio microfone. Num kit muito abafado ou mic mal posicionado, onde esse vão não existe, a medição captura vazamento demais como se fossem batidas — o sintoma é visível (contador de batidas subindo rápido demais) e o ajuste, por ora, é de posicionamento/mixagem, não um parâmetro no painel.

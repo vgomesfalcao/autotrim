@@ -103,20 +103,25 @@ private:
     juce::Slider targetSlider, trimSlider, sensSlider, speedSlider, agcTimeSlider,
         agcRangeSlider;
     juce::TextButton measureButton { "Regular ganho" };
-    // Drum measurement only: ends the listening window now with whatever was
-    // captured, instead of waiting out the full window.
-    juce::TextButton finishNowButton { utf8("Concluir agora") };
+    // Dual-purpose, state-driven: idle shows "Regular rápido" (a short fixed
+    // duration/window instead of the configured default, for sources like
+    // kick/snare that repeat often enough not to need the full wait);
+    // measuring a drum channel shows "Concluir agora" (ends the listening
+    // window now with whatever was captured). Hidden while measuring a
+    // non-drum channel — no early-finish for those, only the fast start.
+    juce::TextButton quickButton;
     juce::ToggleButton automationToggle { utf8("Automação") },
         riderToggle { utf8("Rider (modo contínuo)") },
         clipGuardToggle { utf8("Clip Guard (corte anti-clip)") },
         agcToggle { utf8("AGC (reajuste do ganho)") },
         peakModeToggle { utf8("Medir pelo pico mais alto (em vez da média)") },
+        phaseToggle { utf8("Inverter fase (polaridade)") },
         panelToggle { utf8("Usar esta instância como painel de controle") };
 
     juce::AudioProcessorValueTreeState::SliderAttachment targetAttachment, trimAttachment,
         sensAttachment, speedAttachment, agcTimeAttachment, agcRangeAttachment;
     juce::AudioProcessorValueTreeState::ButtonAttachment automationAttachment, riderAttachment,
-        clipGuardAttachment, agcAttachment, peakModeAttachment;
+        clipGuardAttachment, agcAttachment, peakModeAttachment, phaseAttachment;
     // Created after the box is populated (attachment applies the stored value).
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> profileAttachment;
 };
@@ -138,9 +143,11 @@ private:
     juce::Label nameLabel, profileLabel, statusLabel;
     MeterBar meter, outMeter;
     juce::TextButton regButton;
-    // Drum measurement only: ends the listening window now with whatever was
-    // captured. Cancel (discarding the capture) stays on regButton ("X").
-    juce::TextButton finishNowButton { utf8("Fim") };
+    // Dual-purpose, state-driven like ChannelView's: idle shows "Rápido"
+    // (fast fixed duration/window); measuring a drum channel shows "Fim"
+    // (ends it now with whatever was captured — real cancel, discarding the
+    // capture, stays on regButton's "X").
+    juce::TextButton quickButton;
     // ArrowButton paints a triangle Path — no font, so it never truncates to
     // "…" the way a tiny text button does. Direction: 0.75 = up, 0.25 = down.
     juce::ArrowButton moveUpButton { "up", 0.75f, colours::subtext };

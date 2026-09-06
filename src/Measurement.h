@@ -27,6 +27,11 @@ void start(float durationS);
 // channel already has a measurement in flight. No-signal still leaves the
 // gain untouched. Always available, independent of any other measurement.
 void startChannel(const std::shared_ptr<ChannelShared>& channel, float durationS);
+// Same, but with a short fixed duration/window (dsp::kFastMeasDurationS /
+// kFastMeasDrumWindowS by profile) instead of the panel's configured
+// default — "Regular rápido", for sources where signal repeats often enough
+// (kick, voice) that the default window is unnecessarily long.
+void startChannelFast(const std::shared_ptr<ChannelShared>& channel);
 // Sets every channel's Ganho back to 0 dB and clears rider/AGC/protection
 // offsets (panel action). Cancels every running measurement first, mass or
 // individual.

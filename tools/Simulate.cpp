@@ -40,6 +40,8 @@ struct Options
     float agcRangeDb = dsp::kAgcRangeDb;
     float measS = dsp::kDefaultMeasDurationS;
     float drumWindowS = dsp::kDrumWindowDefaultS;
+    bool fast = false;
+    bool phase = false;
     juce::String csvPath;
 };
 } // namespace
@@ -75,6 +77,10 @@ int main(int argc, char* argv[])
             opt.measS = next().getFloatValue();
         else if (arg == "--drumwindow")
             opt.drumWindowS = next().getFloatValue();
+        else if (arg == "--fast")
+            opt.fast = true;
+        else if (arg == "--phase")
+            opt.phase = true;
         else if (arg == "--csv")
             opt.csvPath = next();
         else if (! arg.startsWith("-"))
@@ -86,7 +92,7 @@ int main(int argc, char* argv[])
         std::printf(
             "uso: autotrim-sim arquivo.wav [--target dB] [--profile voz|instrumento|bateria]\n"
             "                 [--sens dB] [--rider] [--agc] [--agctime s] [--agcrange dB]\n"
-            "                 [--meas s] [--drumwindow s] [--csv saida.csv]\n");
+            "                 [--meas s] [--drumwindow s] [--fast] [--phase] [--csv saida.csv]\n");
         return 1;
     }
 
@@ -124,12 +130,16 @@ int main(int argc, char* argv[])
     presets::writeParam(proc.apvts.getParameter("agc"), opt.agc ? 1.0f : 0.0f);
     presets::writeParam(proc.apvts.getParameter("agctime"), opt.agcTimeS);
     presets::writeParam(proc.apvts.getParameter("agcrange"), opt.agcRangeDb);
+    presets::writeParam(proc.apvts.getParameter("phase"), opt.phase ? 1.0f : 0.0f);
     registry::measDurationS.store(opt.measS);
     registry::measDrumWindowS.store(opt.drumWindowS);
 
     const int blockSize = 512;
     proc.prepareToPlay(sr, blockSize);
-    measurement::startChannel(proc.shared, opt.measS);
+    if (opt.fast)
+        measurement::startChannelFast(proc.shared);
+    else
+        measurement::startChannel(proc.shared, opt.measS);
     logEvent(0.0, utf8("medição armada (aguardando sinal…)"));
 
     std::unique_ptr<juce::FileOutputStream> csv;

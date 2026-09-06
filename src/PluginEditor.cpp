@@ -445,7 +445,8 @@ ChannelView::ChannelView(AutoTrimProcessor& processor)
       riderAttachment(proc.apvts, "rider", riderToggle),
       clipGuardAttachment(proc.apvts, "clipguard", clipGuardToggle),
       agcAttachment(proc.apvts, "agc", agcToggle),
-      peakModeAttachment(proc.apvts, "peakmode", peakModeToggle)
+      peakModeAttachment(proc.apvts, "peakmode", peakModeToggle),
+      phaseAttachment(proc.apvts, "phase", phaseToggle)
 {
     styleTitle(title, "AutoTrim");
     styleCaption(nameCaption, "Nome do canal");
@@ -527,9 +528,15 @@ ChannelView::ChannelView(AutoTrimProcessor& processor)
             measurement::startChannel(proc.shared, registry::measDurationS.load());
     };
 
-    finishNowButton.setColour(juce::TextButton::buttonColourId, colours::cardOutline);
-    finishNowButton.setColour(juce::TextButton::textColourOffId, colours::accent);
-    finishNowButton.onClick = [this] { measurement::finishChannelNow(proc.shared); };
+    quickButton.setColour(juce::TextButton::buttonColourId, colours::cardOutline);
+    quickButton.setColour(juce::TextButton::textColourOffId, colours::accent);
+    quickButton.onClick = [this]
+    {
+        if (proc.shared->measuring.load())
+            measurement::finishChannelNow(proc.shared); // only shown for a drum channel
+        else
+            measurement::startChannelFast(proc.shared);
+    };
 
     advancedButton.setButtonText(utf8("▸  Avançado"));
     advancedButton.setColour(juce::TextButton::buttonColourId, juce::Colours::transparentBlack);
@@ -544,7 +551,7 @@ ChannelView::ChannelView(AutoTrimProcessor& processor)
                          (juce::Component*) &agcTimeCaption, (juce::Component*) &agcTimeSlider,
                          (juce::Component*) &agcRangeCaption, (juce::Component*) &agcRangeSlider,
                          (juce::Component*) &clipGuardToggle, (juce::Component*) &agcToggle,
-                         (juce::Component*) &peakModeToggle })
+                         (juce::Component*) &peakModeToggle, (juce::Component*) &phaseToggle })
             c->setVisible(advancedOpen);
         resized();
         repaint();
@@ -564,10 +571,10 @@ ChannelView::ChannelView(AutoTrimProcessor& processor)
              &outMeter, &meterCaption,
              &outMeterCaption, &targetCaption, &trimCaption, &statusStrip, &sectionLabel,
              &targetSlider, &trimSlider, &automationToggle, &riderToggle, &clipGuardToggle,
-             &agcToggle, &peakModeToggle, &panelToggle, &advancedButton, &measureButton,
-             &finishNowButton })
+             &agcToggle, &peakModeToggle, &phaseToggle, &panelToggle, &advancedButton,
+             &measureButton, &quickButton })
         addAndMakeVisible(c);
-    finishNowButton.setVisible(false);
+    quickButton.setButtonText(utf8("Regular rápido"));
 
     // "Avançado" starts collapsed.
     for (auto* c : { (juce::Component*) &targetCaption, (juce::Component*) &targetSlider,
@@ -576,7 +583,7 @@ ChannelView::ChannelView(AutoTrimProcessor& processor)
                      (juce::Component*) &agcTimeCaption, (juce::Component*) &agcTimeSlider,
                      (juce::Component*) &agcRangeCaption, (juce::Component*) &agcRangeSlider,
                      (juce::Component*) &clipGuardToggle, (juce::Component*) &agcToggle,
-                     (juce::Component*) &peakModeToggle })
+                     (juce::Component*) &peakModeToggle, (juce::Component*) &phaseToggle })
         c->setVisible(false);
 }
 
@@ -605,13 +612,13 @@ void ChannelView::resized()
     auto measRow = r.removeFromTop(34);
     // "Concluir agora" (drum measurement only): reserved on the right, blank
     // when hidden so the row doesn't reflow every time it appears/disappears.
-    finishNowButton.setBounds(measRow.removeFromRight(126));
+    quickButton.setBounds(measRow.removeFromRight(126));
     measRow.removeFromRight(8);
     measureButton.setBounds(measRow);
     r.removeFromTop(14);
 
     // Set-once configuration card ("Avançado" adds the collapsed rows)
-    configCard = r.removeFromTop(advancedOpen ? 456 : 282);
+    configCard = r.removeFromTop(advancedOpen ? 490 : 282);
     auto card = configCard.reduced(16, 14);
     sectionLabel.setBounds(card.removeFromTop(18));
     card.removeFromTop(12);
@@ -655,6 +662,8 @@ void ChannelView::resized()
         agcToggle.setBounds(toggleRow);
         card.removeFromTop(6);
         peakModeToggle.setBounds(card.removeFromTop(28));
+        card.removeFromTop(6);
+        phaseToggle.setBounds(card.removeFromTop(28));
     }
     r.removeFromTop(14);
 
@@ -672,7 +681,7 @@ int ChannelView::desiredHeight() const
 {
     // Fixed sections (title, name row, meters, status strip, gaps, panel
     // toggle, margins) plus the config card, which follows the disclosure.
-    return 382 + (advancedOpen ? 456 : 282);
+    return 382 + (advancedOpen ? 490 : 282);
 }
 
 void ChannelView::paint(juce::Graphics& g)
@@ -707,7 +716,11 @@ void ChannelView::refresh()
     }
     measureButton.setButtonText(measureText);
     measureButton.setEnabled(true); // always available, independent of any other measurement
-    finishNowButton.setVisible(measuringNow && drumProfile);
+    // Idle: "Regular rápido" (fast fixed duration), any profile. Measuring a
+    // drum channel: "Concluir agora" (ends it now). Measuring anything else:
+    // hidden — no early-finish outside drums.
+    quickButton.setVisible(! measuringNow || drumProfile);
+    quickButton.setButtonText(measuringNow ? utf8("Concluir agora") : utf8("Regular rápido"));
 
     // The big readout mirrors the fader; the rider's live correction is shown
     // separately so the two never disagree.
@@ -808,16 +821,22 @@ PanelRow::PanelRow(std::shared_ptr<ChannelShared> channel) : shared(std::move(ch
 
     styleRegButton(regButton, shared);
 
-    finishNowButton.setColour(juce::TextButton::buttonColourId, colours::cardOutline);
-    finishNowButton.setColour(juce::TextButton::textColourOffId, colours::accent);
-    finishNowButton.onClick = [this] { measurement::finishChannelNow(shared); };
+    quickButton.setColour(juce::TextButton::buttonColourId, colours::cardOutline);
+    quickButton.setColour(juce::TextButton::textColourOffId, colours::accent);
+    quickButton.onClick = [this]
+    {
+        if (shared->measuring.load())
+            measurement::finishChannelNow(shared); // only shown for a drum channel
+        else
+            measurement::startChannelFast(shared);
+    };
 
     for (auto* c : std::initializer_list<juce::Component*> {
-             &nameLabel, &profileLabel, &meter, &outMeter, &regButton, &finishNowButton,
+             &nameLabel, &profileLabel, &meter, &outMeter, &regButton, &quickButton,
              &presetBox, &trimKnob, &automationToggle, &statusLabel, &moveUpButton,
              &moveDownButton })
         addAndMakeVisible(c);
-    finishNowButton.setVisible(false);
+    quickButton.setButtonText(utf8("Rápido"));
 }
 
 void PanelRow::resized()
@@ -854,11 +873,11 @@ void PanelRow::resized()
     presetBox.setBounds(r.removeFromRight(112).reduced(0, 9));
     r.removeFromRight(18); // generous gap = the group boundary (divider drawn here)
 
-    // Monitoring group: Fim (drum "Concluir agora", shown only while
-    // measuring a drum channel) + Reg, next to the stacked in/out meters.
+    // Monitoring group: quickButton ("Rápido" idle / "Fim" mid-drum-
+    // measurement) + Reg, next to the stacked in/out meters.
     regButton.setBounds(r.removeFromRight(46).reduced(0, 7));
     r.removeFromRight(6);
-    finishNowButton.setBounds(r.removeFromRight(40).reduced(0, 7));
+    quickButton.setBounds(r.removeFromRight(54).reduced(0, 7));
     r.removeFromRight(10);
     auto meterArea = r.reduced(0, 6);
     const int gap = 3;
@@ -918,7 +937,11 @@ void PanelRow::refresh()
     automationToggle.setToggleState(automationOn, juce::dontSendNotification);
     refreshRegButton(regButton, *shared);
     const bool drumProfile = dsp::profileFor((int) shared->profile->load()).hitBased;
-    finishNowButton.setVisible(shared->measuring.load() && drumProfile);
+    const bool measuringNow = shared->measuring.load();
+    // Idle: "Rápido" (fast fixed duration), any profile. Measuring a drum
+    // channel: "Fim" (ends it now). Measuring anything else: hidden.
+    quickButton.setVisible(! measuringNow || drumProfile);
+    quickButton.setButtonText(measuringNow ? utf8("Fim") : utf8("Rápido"));
 
     if (shared->measuring.load())
     {

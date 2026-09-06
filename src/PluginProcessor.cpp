@@ -60,6 +60,12 @@ namespace
         // matters more than the odd spike.
         layout.add(std::make_unique<AudioParameterBool>(
             ParameterID { "peakmode", 1 }, "Medir por pico", true));
+        // Polarity invert: a pure sign flip applied before everything else in
+        // the chain (measurement/rider/metering all read |sample|, so this
+        // never changes any of their decisions) — for a mic wired backwards,
+        // or to align phase with another source on the same instrument.
+        layout.add(std::make_unique<AudioParameterBool>(
+            ParameterID { "phase", 1 }, utf8("Fase invertida"), false));
         return layout;
     }
 } // namespace
@@ -83,6 +89,7 @@ AutoTrimProcessor::AutoTrimProcessor()
     shared->sensitivityDb = apvts.getRawParameterValue("sens");
     shared->speedDbPerS = apvts.getRawParameterValue("speed");
     shared->measPeakMode = apvts.getRawParameterValue("peakmode");
+    shared->phaseOn = apvts.getRawParameterValue("phase");
     shared->targetParam = apvts.getParameter("target");
     shared->trimParam = apvts.getParameter("trim");
     shared->automationParam = apvts.getParameter("automation");
@@ -234,6 +241,13 @@ void AutoTrimProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         analyzeLoudness(buffer);
         return;
     }
+
+    // Polarity invert: a pure sign flip, applied before measurement/rider/
+    // metering ever see the signal. All of those read |sample|, so this
+    // never changes anything they decide — only what actually comes out.
+    if (shared->phaseOn->load() > 0.5f)
+        for (int ch = 0; ch < numChannels; ++ch)
+            buffer.applyGain(ch, 0, numSamples, -1.0f);
 
     const float maxTrim = registry::maxTrimDb.load();
     const bool automationOn = shared->isAutomationOn();
@@ -437,10 +451,15 @@ void AutoTrimProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
             // on kit bleed before it ever is. Hits are detected and averaged
             // (with the bleed gate) in the sample loop above; here we just
             // decide when to stop listening. "Concluir agora" (a channel or
-            // panel-row button) ends it early with whatever was captured.
+            // panel-row button) ends it early with whatever was captured;
+            // "Regular rápido" (measFastOverrideS > 0) uses a short fixed
+            // window instead of the configured default, for sources like
+            // kick/snare that repeat often enough not to need the full wait.
             measArmedS += dt;
             const bool finishNow = shared->measFinishNow.exchange(false);
-            if (finishNow || measArmedS >= registry::measDrumWindowS.load())
+            const float fastOverride = shared->measFastOverrideS.load();
+            const float windowS = fastOverride > 0.0f ? fastOverride : registry::measDrumWindowS.load();
+            if (finishNow || measArmedS >= windowS)
                 closeMeasurement();
         }
         else
@@ -459,7 +478,13 @@ void AutoTrimProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                 if (! measBudgetArmed)
                 {
                     measBudgetArmed = true;
-                    measBudget.arm(registry::measDurationS.load(), currentSampleRate);
+                    // "Regular rápido" (measFastOverrideS > 0) uses a short
+                    // fixed window instead of the configured default, for
+                    // sources like voice that repeat often enough not to
+                    // need the full wait.
+                    const float fastOverride = shared->measFastOverrideS.load();
+                    measBudget.arm(fastOverride > 0.0f ? fastOverride : registry::measDurationS.load(),
+                                   currentSampleRate);
                 }
 
                 // Average mode: mean of 0.5 s slot peaks above the arm

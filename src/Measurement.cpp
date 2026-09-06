@@ -17,16 +17,23 @@ namespace
     std::vector<std::shared_ptr<ChannelShared>> massInvolved;
 
     // Drum channels get a longer deadline than the processor's own listening
-    // window (registry::measDrumWindowS): the processor's window-based close
-    // is what normally fires (and it runs the frequent-peak / corroboration
-    // logic on the way out), this deadline is only the safety net for a
-    // channel that never gets polled to close on its own.
+    // window (registry::measDrumWindowS, or measFastOverrideS if "Regular
+    // rápido" set one): the processor's window-based close is what normally
+    // fires (and it runs the frequent-peak / corroboration logic on the way
+    // out), this deadline is only the safety net for a channel that never
+    // gets polled to close on its own. Continuous profiles keep the fixed
+    // 90s safety net regardless of a fast override — their own MeasBudget
+    // already closes on real captured programme time, fast or not; this
+    // deadline only matters if the channel never gets any signal at all.
     double deadlineMsFor(const ChannelShared& ch)
     {
         const int profileIdx = ch.profile != nullptr ? (int) ch.profile->load() : 1;
-        const double windowS = dsp::profileFor(profileIdx).hitBased
-                                   ? (double) registry::measDrumWindowS.load() + 5.0
-                                   : (double) dsp::kMeasArmTimeoutS;
+        double windowS = dsp::kMeasArmTimeoutS;
+        if (dsp::profileFor(profileIdx).hitBased)
+        {
+            const float override = ch.measFastOverrideS.load();
+            windowS = (double) (override > 0.0f ? override : registry::measDrumWindowS.load()) + 5.0;
+        }
         return juce::Time::getMillisecondCounterHiRes() + windowS * 1000.0;
     }
 
@@ -91,6 +98,7 @@ void start(float)
     {
         if (! ch->isAutomationOn() || ch->measuring.load())
             continue; // off, or already mid-measurement on its own — leave it alone
+        ch->measFastOverrideS.store(0.0f); // mass measure always uses the configured default
         arm(*ch, deadlineMsFor(*ch));
         massInvolved.push_back(ch);
     }
@@ -101,6 +109,18 @@ void startChannel(const std::shared_ptr<ChannelShared>& channel, float)
 {
     if (channel == nullptr || channel->measuring.load())
         return; // already has a measurement running (its own, or in a mass batch)
+    channel->measFastOverrideS.store(0.0f);
+    arm(*channel, deadlineMsFor(*channel));
+}
+
+void startChannelFast(const std::shared_ptr<ChannelShared>& channel)
+{
+    if (channel == nullptr || channel->measuring.load())
+        return;
+    const int profileIdx = channel->profile != nullptr ? (int) channel->profile->load() : 1;
+    channel->measFastOverrideS.store(dsp::profileFor(profileIdx).hitBased
+                                         ? dsp::kFastMeasDrumWindowS
+                                         : dsp::kFastMeasDurationS);
     arm(*channel, deadlineMsFor(*channel));
 }
 

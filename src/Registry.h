@@ -63,6 +63,11 @@ struct ChannelShared
     // thread consumes it once (exchange) to close a drum measurement early
     // with whatever was captured, instead of waiting out the full window.
     std::atomic<bool> measFinishNow { false };
+    // "Regular rápido" override: 0 = use the panel's configured default
+    // (measDurationS / measDrumWindowS); >0 = use this fixed duration/window
+    // for the CURRENT arm instead. Set by measurement::startChannelFast(),
+    // cleared by every other start path.
+    std::atomic<float> measFastOverrideS { 0.0f };
     std::atomic<bool> noSignal { false };
     std::atomic<bool> alive { true };
     // Bumped when a new measurement starts so the audio thread resets its
@@ -82,6 +87,7 @@ struct ChannelShared
     std::atomic<float>* sensitivityDb = nullptr;
     std::atomic<float>* speedDbPerS = nullptr; // rider ride-up rate
     std::atomic<float>* measPeakMode = nullptr; // measurement: 0 = average, 1 = highest peak
+    std::atomic<float>* phaseOn = nullptr;      // polarity invert, applied before everything else
 
     // Parameter objects for writes from the message thread (panel/measurement).
     juce::RangedAudioParameter* targetParam = nullptr;
