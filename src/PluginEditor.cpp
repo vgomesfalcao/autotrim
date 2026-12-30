@@ -12,7 +12,13 @@ namespace
     constexpr int kPanelWidth = 860;
     constexpr int kPanelHeight = 616;
     // Tall enough for a usable per-row gain knob and a two-line identity.
-    constexpr int kRowHeight = 64;
+    constexpr int kRowHeight = 48;
+    // Row columns, shared with the header captions: left edges from the row's
+    // left, and distances from its right edge.
+    constexpr int kPanelNameX = 56;
+    constexpr int kPanelMeterX = 204;
+    constexpr int kPanelPresetRight = 228;
+    constexpr int kPanelGainRight = 344;
 
     juce::String formatDb(float db)
     {
@@ -31,12 +37,6 @@ namespace
         label.setText(text, juce::dontSendNotification);
         label.setFont(juce::Font(juce::FontOptions(24.0f, juce::Font::bold)));
         label.setColour(juce::Label::textColourId, colours::text);
-    }
-
-    void styleHSlider(juce::Slider& slider)
-    {
-        slider.setSliderStyle(juce::Slider::LinearHorizontal);
-        slider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 70, 20);
     }
 
     // Rotary knob following the conventions users already know from FabFilter
@@ -94,10 +94,22 @@ namespace
         };
     }
 
-    void refreshRegButton(juce::TextButton& button, const ChannelShared& shared)
+    // Shared by the panel and compact rows: "Regular"/"Cancelar" plus the
+    // dual-purpose icon. Idle: bolt (fast fixed duration), any profile.
+    // Measuring a drum channel: check (ends it now). Measuring anything
+    // else: hidden.
+    void refreshMeasureButtons(juce::TextButton& reg, MiniIconButton& quick,
+                               const ChannelShared& shared)
     {
-        button.setButtonText(shared.measuring.load() ? "X" : "Reg");
-        button.setEnabled(true);
+        const bool measuring = shared.measuring.load();
+        const bool drums = dsp::profileFor((int) shared.profile->load()).hitBased;
+        reg.setButtonText(measuring ? "Cancelar" : "Regular");
+        reg.setTooltip(measuring ? utf8("Cancelar a medição deste canal")
+                                 : juce::String("Regular este canal"));
+        quick.setVisible(! measuring || drums);
+        quick.setIcon(measuring ? MiniIconButton::Icon::check : MiniIconButton::Icon::bolt);
+        quick.setTooltip(measuring ? utf8("Concluir a medição agora")
+                                   : utf8("Regular rápido (janela curta)"));
     }
 
     void writeBoolParam(juce::RangedAudioParameter* param, bool value)
@@ -245,10 +257,11 @@ void MeterBar::paint(juce::Graphics& g)
     // gradient colour underneath (a translucent chip over the fill read as
     // amateur). The bar's scale uses only the remaining width; a bare-number
     // gutter (no " dB" suffix, compact rows) is narrower so the bar breathes.
-    const float kGutterW = unit.isEmpty() ? 46.0f : 58.0f;
+    const float kGutterW = ! readoutVisible ? 0.0f : unit.isEmpty() ? 46.0f : 58.0f;
     auto gutter = full.removeFromRight(kGutterW);
     auto r = full;
-    r.removeFromRight(6.0f); // gap between bar and gutter
+    if (readoutVisible)
+        r.removeFromRight(6.0f); // gap between bar and gutter
 
     g.setColour(colours::cardOutline);
     g.fillRoundedRectangle(r, 4.0f);
@@ -286,8 +299,15 @@ void MeterBar::paint(juce::Graphics& g)
         {
             const float holdX = r.getX() + r.getWidth() * holdFrac;
             g.setColour(holdDb > tickDb + 0.5f ? colours::meterHigh : colours::text);
-            g.fillRect(holdX - 1.5f, r.getY() - 3.0f, 3.0f, r.getHeight() + 6.0f);
-            g.fillRect(holdX - 3.5f, r.getY() - 3.0f, 7.0f, 2.5f); // flag head
+            if (readoutVisible)
+            {
+                g.fillRect(holdX - 1.5f, r.getY() - 3.0f, 3.0f, r.getHeight() + 6.0f);
+                g.fillRect(holdX - 3.5f, r.getY() - 3.0f, 7.0f, 2.5f); // flag head
+            }
+            else
+            {
+                g.fillRect(juce::jmin(holdX, r.getRight() - 2.0f), r.getY(), 2.0f, r.getHeight());
+            }
         }
     }
 
@@ -299,6 +319,9 @@ void MeterBar::paint(juce::Graphics& g)
         g.setColour(colours::text.withAlpha(0.85f));
         g.fillRect(tickX - 1.0f, r.getY(), 2.0f, r.getHeight());
     }
+
+    if (! readoutVisible)
+        return;
 
     // Numeric readout in its own gutter: constant dark background, so the
     // value is legible at silence, at target and clipping alike. Turns amber
@@ -767,34 +790,45 @@ PanelRow::PanelRow(std::shared_ptr<ChannelShared> channel) : shared(std::move(ch
 {
     meter.setTickVisible(false);      // input level needs no moving mark
     meter.setPeakHoldEnabled(false);  // nor a peak-hold / red over-target flag
-    // Compact rows: bare number in the gutter (context already says dB).
+    // Bare number in the gutter (context already says dB).
     meter.setUnit("");
     outMeter.setUnit("");
-    nameLabel.setFont(juce::Font(juce::FontOptions(16.0f, juce::Font::bold)));
-    statusLabel.setFont(juce::Font(juce::FontOptions(13.0f)));
-    statusLabel.setJustificationType(juce::Justification::centredLeft);
-    profileLabel.setFont(juce::Font(juce::FontOptions(11.0f)));
-    profileLabel.setColour(juce::Label::textColourId, colours::subtext);
+    meter.setHotDb(0.0f);
+    outMeter.setHotDb(0.0f);
+    // The row's own tooltip (full name) must work over the meters too.
+    meter.setInterceptsMouseClicks(false, false);
+    outMeter.setInterceptsMouseClicks(false, false);
 
+    moveUpButton.setTooltip("Mover para cima");
+    moveDownButton.setTooltip("Mover para baixo");
     moveUpButton.onClick = [this] { if (onMoveUp) onMoveUp(); };
     moveDownButton.onClick = [this] { if (onMoveDown) onMoveDown(); };
 
     // Manual gain knob for this channel, writing straight to its parameter.
     trimKnob.setName("row");
     trimKnob.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
-    trimKnob.setTextBoxStyle(juce::Slider::TextBoxRight, false, 54, 18);
+    trimKnob.setTextBoxStyle(juce::Slider::TextBoxRight, false, 66, 18);
     trimKnob.setRange(-dsp::kTrimParamRangeDb, dsp::kTrimParamRangeDb, 0.1);
+    trimKnob.textFromValueFunction = [](double v)
+    { return (v >= 0.0 ? "+" : "") + juce::String(v, 1); };
     trimKnob.setTextValueSuffix(" dB");
+    trimKnob.updateText();
     trimKnob.setMouseDragSensitivity(400);
     trimKnob.setDoubleClickReturnValue(true, 0.0);
     trimKnob.onValueChange = [this]
     { presets::writeParam(shared->trimParam, (float) trimKnob.getValue()); };
 
+    automationToggle.setClickingTogglesState(true);
+    automationToggle.setTooltip("Canal ativo");
     automationToggle.onClick = [this]
     { writeBoolParam(shared->automationParam, automationToggle.getToggleState()); };
+    phaseToggle.setClickingTogglesState(true);
+    phaseToggle.setTooltip("Inverter fase");
     phaseToggle.onClick = [this]
     { writeBoolParam(shared->phaseParam, phaseToggle.getToggleState()); };
 
+    presetBox.setName("row");
+    presetBox.setTooltip("Aplicar preset de target e perfil");
     presets::fillComboBox(presetBox);
     presetBox.onChange = [this]
     {
@@ -806,9 +840,6 @@ PanelRow::PanelRow(std::shared_ptr<ChannelShared> channel) : shared(std::move(ch
     };
 
     styleRegButton(regButton, shared);
-
-    quickButton.setColour(juce::TextButton::buttonColourId, colours::cardOutline);
-    quickButton.setColour(juce::TextButton::textColourOffId, colours::accent);
     quickButton.onClick = [this]
     {
         if (shared->measuring.load())
@@ -818,94 +849,89 @@ PanelRow::PanelRow(std::shared_ptr<ChannelShared> channel) : shared(std::move(ch
     };
 
     for (auto* c : std::initializer_list<juce::Component*> {
-             &nameLabel, &profileLabel, &meter, &outMeter, &regButton, &quickButton,
-             &presetBox, &trimKnob, &automationToggle, &phaseToggle, &statusLabel,
-             &moveUpButton, &moveDownButton })
+             &automationToggle, &phaseToggle, &meter, &outMeter, &trimKnob, &presetBox,
+             &quickButton, &regButton, &moveUpButton, &moveDownButton })
         addAndMakeVisible(c);
-    quickButton.setButtonText(utf8("Rápido"));
 }
 
 void PanelRow::resized()
 {
-    // Spacing scale: tight (8) within a group, generous (16/18) between the
-    // three groups — reorder+identity, monitoring (meters+Reg), controls.
-    auto r = getLocalBounds().reduced(10, 8);
+    // Column widths are mirrored by PanelView's header captions, which read
+    // them from kPanelNameX / kPanelMeterX / kPanelGainRight / kPanelPresetRight.
+    auto r = getLocalBounds();
+    automationToggle.setBounds(r.removeFromLeft(24).withSizeKeepingCentre(24, 24));
+    phaseToggle.setBounds(r.removeFromLeft(24).withSizeKeepingCentre(24, 24));
 
-    // Reorder handle: the two arrows as a compact centred pair, quiet.
-    auto moveCol = r.removeFromLeft(14);
-    {
-        auto pair = moveCol.withSizeKeepingCentre(14, 30);
-        moveUpButton.setBounds(pair.removeFromTop(14));
-        moveDownButton.setBounds(pair.removeFromBottom(14));
-    }
-    r.removeFromLeft(12);
+    // Reorder handle: a compact centred pair at the far edge, quiet.
+    auto pair = r.removeFromRight(12).withSizeKeepingCentre(10, 26);
+    moveUpButton.setBounds(pair.removeFromTop(10));
+    moveDownButton.setBounds(pair.removeFromBottom(10));
 
-    // Identity group: bold name over quiet profile, vertically centred.
-    auto nameCol = r.removeFromLeft(146);
-    {
-        auto block = nameCol.withSizeKeepingCentre(nameCol.getWidth(), 40);
-        nameLabel.setBounds(block.removeFromTop(23));
-        profileLabel.setBounds(block);
-    }
-    r.removeFromLeft(18);
+    const int right = getWidth();
+    regButton.setBounds(right - 88, 0, 68, getHeight());
+    regButton.setBounds(regButton.getBounds().withSizeKeepingCentre(68, 26));
+    quickButton.setBounds(juce::Rectangle<int>(right - 118, 0, 26, getHeight())
+                              .withSizeKeepingCentre(26, 26));
+    presetBox.setBounds(juce::Rectangle<int>(right - kPanelPresetRight, 0, 96, getHeight())
+                            .withSizeKeepingCentre(96, 26));
+    trimKnob.setBounds(juce::Rectangle<int>(right - kPanelGainRight, 0, 104, getHeight())
+                           .withSizeKeepingCentre(104, 34));
 
-    // Controls group, laid out from the right so every row aligns.
-    statusLabel.setBounds(r.removeFromRight(116));
-    r.removeFromRight(10);
-    automationToggle.setBounds(r.removeFromRight(30).withSizeKeepingCentre(26, 26));
-    r.removeFromRight(4);
-    phaseToggle.setBounds(r.removeFromRight(26).withSizeKeepingCentre(20, 20));
-    r.removeFromRight(12);
-    trimKnob.setBounds(r.removeFromRight(96).reduced(0, 6));
-    r.removeFromRight(14);
-    presetBox.setBounds(r.removeFromRight(112).reduced(0, 9));
-    r.removeFromRight(18); // generous gap = the group boundary (divider drawn here)
-
-    // Monitoring group: quickButton ("Rápido" idle / "Fim" mid-drum-
-    // measurement) + Reg, next to the stacked in/out meters.
-    regButton.setBounds(r.removeFromRight(46).reduced(0, 7));
-    r.removeFromRight(6);
-    quickButton.setBounds(r.removeFromRight(54).reduced(0, 7));
-    r.removeFromRight(10);
-    auto meterArea = r.reduced(0, 6);
-    const int gap = 3;
-    meter.setBounds(meterArea.removeFromTop((meterArea.getHeight() - gap) / 2));
-    meterArea.removeFromTop(gap);
-    outMeter.setBounds(meterArea);
+    nameArea = juce::Rectangle<int>(kPanelNameX, 0, kPanelMeterX - kPanelNameX - 8, getHeight());
+    auto meters = juce::Rectangle<int>::leftTopRightBottom(kPanelMeterX, 0,
+                                                           right - kPanelGainRight - 14, getHeight())
+                      .withSizeKeepingCentre(right - kPanelGainRight - 14 - kPanelMeterX, 32);
+    meterLabelArea = meters.removeFromLeft(14);
+    meter.setBounds(meters.removeFromTop(13));
+    outMeter.setBounds(meters.removeFromBottom(13));
 }
 
 void PanelRow::paint(juce::Graphics& g)
 {
-    // Subtle divider between the monitoring group and the controls group, so
-    // the eye reads two clusters instead of one undifferentiated strip. It
-    // sits just left of the preset box (matches the 18px gap in resized()).
-    const float dividerX = (float) (presetBox.getX() - 9);
-    g.setColour(colours::cardOutline.withAlpha(0.6f));
-    g.fillRect(dividerX, (float) (getHeight() / 2 - 12), 1.0f, 24.0f);
+    g.setColour(colours::cardOutline.withAlpha(0.5f));
+    g.fillRect(0, 0, getWidth(), 1);
 
-    // Row separator.
-    g.setColour(colours::cardOutline.withAlpha(0.4f));
-    g.fillRect(0.0f, (float) (getHeight() - 1), (float) getWidth(), 1.0f);
+    auto identity = nameArea.withSizeKeepingCentre(nameArea.getWidth(), 34);
+    g.setColour(nameColour);
+    g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
+    g.drawText(name, identity.removeFromTop(19), juce::Justification::centredLeft, true);
+    g.setColour(sublineColour);
+    g.setFont(juce::Font(juce::FontOptions(11.5f)));
+    g.drawText(subline, identity, juce::Justification::centredLeft, true);
+
+    // Which bar is which: E = entrada, S = saída (spelled out in the header).
+    g.setColour(colours::subtext);
+    g.setFont(juce::Font(juce::FontOptions(10.0f)));
+    g.drawText("E", meterLabelArea.withHeight(13), juce::Justification::centredLeft, false);
+    g.drawText("S", meterLabelArea.withTop(meterLabelArea.getBottom() - 13),
+               juce::Justification::centredLeft, false);
 }
 
 void PanelRow::refresh()
 {
-    nameLabel.setText(shared->displayName(), juce::dontSendNotification);
+    const bool on = shared->isAutomationOn();
     const int profileIndex = shared->profile != nullptr ? (int) shared->profile->load() : 1;
-    profileLabel.setText(dsp::kProfileNames[juce::jlimit(0, dsp::kNumProfiles - 1, profileIndex)],
-                         juce::dontSendNotification);
-    moveUpButton.setEnabled(onMoveUp != nullptr);
-    moveDownButton.setEnabled(onMoveDown != nullptr);
+    const bool drumProfile = dsp::profileFor(profileIndex).hitBased;
+    const juce::String profileName =
+        dsp::kProfileNames[juce::jlimit(0, dsp::kNumProfiles - 1, profileIndex)];
+
+    for (auto* arrow : { &moveUpButton, &moveDownButton })
+    {
+        const bool usable = arrow == &moveUpButton ? onMoveUp != nullptr : onMoveDown != nullptr;
+        arrow->setEnabled(usable);
+        arrow->setAlpha(usable ? 0.8f : 0.2f);
+    }
+
     const float trim = shared->trimDb != nullptr ? shared->trimDb->load() : 0.0f;
     const float target =
         shared->targetDb != nullptr ? shared->targetDb->load() : dsp::kDefaultTargetDb;
     const bool live = sourceLive(*shared);
     meter.setLevelLin(shared->peakPreTrim.load(), live);
-    meter.setHotDb(0.0f);
-    meter.setTickDb(target - (trim + shared->riderOffsetDb.load()));
     outMeter.setLevelLin(shared->peakPostTrim.load(), live);
-    outMeter.setHotDb(0.0f);
     outMeter.setTickDb(target);
+    meter.setAlpha(on ? 1.0f : 0.4f);
+    outMeter.setAlpha(on ? 1.0f : 0.4f);
+    trimKnob.setAlpha(on ? 1.0f : 0.5f);
     // Don't fight the user's drag; otherwise mirror the parameter.
     if (! trimKnob.isMouseButtonDown())
         trimKnob.setValue(trim, juce::dontSendNotification);
@@ -921,87 +947,172 @@ void PanelRow::refresh()
         trimKnob.repaint();
     }
 
-    const bool automationOn = shared->isAutomationOn();
-    automationToggle.setToggleState(automationOn, juce::dontSendNotification);
+    automationToggle.setToggleState(on, juce::dontSendNotification);
     phaseToggle.setToggleState(shared->phaseOn != nullptr && shared->phaseOn->load() > 0.5f,
                                juce::dontSendNotification);
-    refreshRegButton(regButton, *shared);
-    const bool drumProfile = dsp::profileFor((int) shared->profile->load()).hitBased;
-    const bool measuringNow = shared->measuring.load();
-    // Idle: "Rápido" (fast fixed duration), any profile. Measuring a drum
-    // channel: "Fim" (ends it now). Measuring anything else: hidden.
-    quickButton.setVisible(! measuringNow || drumProfile);
-    quickButton.setButtonText(measuringNow ? utf8("Fim") : utf8("Rápido"));
+    refreshMeasureButtons(regButton, quickButton, *shared);
 
+    // Second line: the profile while everything is normal, otherwise what is
+    // going on with the channel (most urgent first).
+    juce::String newSubline = profileName;
+    auto newNameColour = on ? colours::text : colours::subtext.withAlpha(0.7f);
+    auto newSublineColour = colours::subtext;
     if (shared->measuring.load())
     {
-        juce::String text = utf8("aguardando sinal…");
+        newSubline = utf8("aguardando sinal…");
         if (shared->measStarted.load())
         {
-            text = utf8("medindo…");
+            newSubline = utf8("medindo…");
             if (drumProfile)
-                text += " " + juce::String((int) shared->measHitCount.load()) + utf8(" batidas");
+                newSubline += " " + juce::String((int) shared->measHitCount.load()) + " batidas";
         }
-        statusLabel.setText(text, juce::dontSendNotification);
-        statusLabel.setColour(juce::Label::textColourId, colours::info);
+        newSublineColour = colours::info;
     }
     else if (shared->protectionActive.load())
     {
-        statusLabel.setText(utf8("CLIP ") + formatDb(shared->protectOffsetDb.load()),
-                            juce::dontSendNotification);
-        statusLabel.setColour(juce::Label::textColourId, colours::meterHigh);
+        newSubline = "CLIP " + formatDb(shared->protectOffsetDb.load());
+        newSublineColour = newNameColour = colours::meterHigh;
     }
     else if (shared->noSignal.load())
     {
-        statusLabel.setText("sem sinal", juce::dontSendNotification);
-        statusLabel.setColour(juce::Label::textColourId, colours::warning);
+        newSubline = "sem sinal";
+        newSublineColour = colours::warning;
     }
-    else if (! automationOn)
+    else if (! on)
     {
-        statusLabel.setText("desativado", juce::dontSendNotification);
-        statusLabel.setColour(juce::Label::textColourId, colours::subtext);
+        newSubline = "desativado";
     }
     else if (agcActive)
     {
-        statusLabel.setText("AGC " + formatDb(agcDb), juce::dontSendNotification);
-        statusLabel.setColour(juce::Label::textColourId, colours::warning);
+        newSubline = "AGC " + formatDb(agcDb);
+        newSublineColour = colours::warning;
     }
     else if (shared->riderOn != nullptr && shared->riderOn->load() > 0.5f)
     {
-        statusLabel.setText("rider " + formatDb(shared->riderOffsetDb.load()),
-                            juce::dontSendNotification);
-        statusLabel.setColour(juce::Label::textColourId, colours::accent);
+        newSubline = "rider " + formatDb(shared->riderOffsetDb.load());
+        newSublineColour = colours::accent;
     }
-    else
+
+    const auto newName = shared->displayName();
+    if (newName != name || newSubline != subline || newNameColour != nameColour
+        || newSublineColour != sublineColour)
     {
-        statusLabel.setText("ok", juce::dontSendNotification);
-        statusLabel.setColour(juce::Label::textColourId, colours::subtext);
+        name = newName;
+        subline = newSubline;
+        nameColour = newNameColour;
+        sublineColour = newSublineColour;
+        setTooltip(name + " (" + profileName + ")");
+        repaint(nameArea);
     }
 }
 
 //==============================================================================
 namespace
 {
-    constexpr int kMiniWidth = 320;
-    constexpr int kMiniRowHeight = 26;
-    // Margins (10+10) + button bar (30) + LUFS row (6+20+6): all but the rows.
-    constexpr int kMiniChromeHeight = 82;
+    constexpr int kMiniWidth = 440;
+    constexpr int kMiniMargin = 10;
+    constexpr int kMiniRowHeight = 34;
+    constexpr int kMiniTopHeight = 30;
+    constexpr int kMiniTopGap = 8;
+    // Everything but the rows.
+    constexpr int kMiniChromeHeight = 2 * kMiniMargin + kMiniTopHeight + kMiniTopGap;
 } // namespace
+
+void MiniIconButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
+{
+    const bool toggle = icon == Icon::power || icon == Icon::phase;
+    const bool ghost = toggle || icon == Icon::bolt || icon == Icon::check;
+    const bool on = getToggleState();
+    const auto area = getLocalBounds().toFloat();
+
+    if (! ghost || highlighted)
+    {
+        g.setColour(colours::cardOutline.brighter(down ? 0.2f : highlighted && ! ghost ? 0.1f : 0.0f));
+        g.fillRoundedRectangle(area.reduced(ghost ? 1.0f : 0.0f), 6.0f);
+    }
+
+    const auto idle = colours::subtext.withAlpha(0.55f);
+    g.setColour(icon == Icon::check  ? colours::info
+                : icon == Icon::bolt ? (highlighted ? colours::accent : colours::subtext)
+                : ! toggle           ? colours::text
+                : ! on   ? idle
+                         : (icon == Icon::power ? colours::accent : colours::warning));
+
+    const auto centre = area.getCentre();
+    const float cx = centre.x, cy = centre.y;
+    juce::Path p;
+    switch (icon)
+    {
+        case Icon::power:
+            p.addCentredArc(cx, cy + 0.5f, 5.5f, 5.5f, 0.0f, 0.7f,
+                            juce::MathConstants<float>::twoPi - 0.7f, true);
+            p.startNewSubPath(cx, cy - 6.5f);
+            p.lineTo(cx, cy - 0.5f);
+            break;
+        case Icon::phase:
+            p.addEllipse(cx - 5.0f, cy - 5.0f, 10.0f, 10.0f);
+            p.startNewSubPath(cx - 6.0f, cy + 6.0f);
+            p.lineTo(cx + 6.0f, cy - 6.0f);
+            break;
+        case Icon::expand:
+            p.startNewSubPath(cx + 1.0f, cy - 6.0f);
+            p.lineTo(cx + 6.0f, cy - 6.0f);
+            p.lineTo(cx + 6.0f, cy - 1.0f);
+            p.startNewSubPath(cx + 6.0f, cy - 6.0f);
+            p.lineTo(cx + 1.5f, cy - 1.5f);
+            p.startNewSubPath(cx - 1.0f, cy + 6.0f);
+            p.lineTo(cx - 6.0f, cy + 6.0f);
+            p.lineTo(cx - 6.0f, cy + 1.0f);
+            p.startNewSubPath(cx - 6.0f, cy + 6.0f);
+            p.lineTo(cx - 1.5f, cy + 1.5f);
+            break;
+        case Icon::cancel:
+            p.startNewSubPath(cx - 4.5f, cy - 4.5f);
+            p.lineTo(cx + 4.5f, cy + 4.5f);
+            p.startNewSubPath(cx + 4.5f, cy - 4.5f);
+            p.lineTo(cx - 4.5f, cy + 4.5f);
+            break;
+        case Icon::bolt:
+            p.startNewSubPath(cx + 1.5f, cy - 7.0f);
+            p.lineTo(cx - 4.5f, cy + 1.0f);
+            p.lineTo(cx - 0.5f, cy + 1.0f);
+            p.lineTo(cx - 1.5f, cy + 7.0f);
+            p.lineTo(cx + 4.5f, cy - 1.0f);
+            p.lineTo(cx + 0.5f, cy - 1.0f);
+            p.closeSubPath();
+            g.fillPath(p);
+            return;
+        case Icon::check:
+            p.startNewSubPath(cx - 5.0f, cy + 0.5f);
+            p.lineTo(cx - 1.5f, cy + 4.0f);
+            p.lineTo(cx + 5.5f, cy - 4.0f);
+            break;
+    }
+    g.strokePath(p, juce::PathStrokeType(1.8f, juce::PathStrokeType::curved,
+                                         juce::PathStrokeType::rounded));
+}
+
+void MiniOutlineButton::paintButton(juce::Graphics& g, bool highlighted, bool down)
+{
+    const auto area = getLocalBounds().toFloat().reduced(0.5f);
+    if (highlighted)
+    {
+        g.setColour(hoverColour.withAlpha(down ? 0.25f : 0.12f));
+        g.fillRoundedRectangle(area, 6.0f);
+    }
+    g.setColour(highlighted ? hoverColour : colours::cardOutline.brighter(0.15f));
+    g.drawRoundedRectangle(area, 6.0f, 1.0f);
+    g.setColour(highlighted ? hoverColour : findColour(juce::TextButton::textColourOffId));
+    g.setFont(juce::Font(juce::FontOptions(12.0f)));
+    g.drawText(getButtonText(), getLocalBounds(), juce::Justification::centred, false);
+}
 
 MiniPanelRow::MiniPanelRow(std::shared_ptr<ChannelShared> channel) : shared(std::move(channel))
 {
-    nameLabel.setFont(juce::Font(juce::FontOptions(13.0f)));
-    nameLabel.setColour(juce::Label::textColourId, colours::text);
-    // Read-only Ganho readout — piloting the show is glance-only here, no
-    // knob to fight with (that lives in the full panel or the channel view).
-    gainLabel.setFont(juce::Font(juce::FontOptions(12.5f, juce::Font::bold)));
-    gainLabel.setJustificationType(juce::Justification::centredRight);
     // Real cancel here (like the full panel row): "Fim" moved to its own
-    // quickButton below, so Reg/X keeps its usual meaning everywhere.
+    // quickButton below, so this one keeps its usual meaning everywhere.
     styleRegButton(regButton, shared);
 
-    quickButton.setColour(juce::TextButton::buttonColourId, colours::cardOutline);
-    quickButton.setColour(juce::TextButton::textColourOffId, colours::accent);
     quickButton.onClick = [this]
     {
         if (shared->measuring.load())
@@ -1013,102 +1124,193 @@ MiniPanelRow::MiniPanelRow(std::shared_ptr<ChannelShared> channel) : shared(std:
     // Quick include/exclude from "Regular ganhos de todos os canais", and
     // polarity invert, without leaving the compact view — e.g. a channel
     // that's off for this song, or a mic wired backwards.
+    automationToggle.setClickingTogglesState(true);
+    automationToggle.setTooltip("Canal ativo");
     automationToggle.onClick = [this]
     { writeBoolParam(shared->automationParam, automationToggle.getToggleState()); };
+    phaseToggle.setClickingTogglesState(true);
+    phaseToggle.setTooltip("Inverter fase");
     phaseToggle.onClick = [this]
     { writeBoolParam(shared->phaseParam, phaseToggle.getToggleState()); };
 
-    addAndMakeVisible(nameLabel);
-    addAndMakeVisible(gainLabel);
-    addAndMakeVisible(outMeter);
-    addAndMakeVisible(regButton);
-    addAndMakeVisible(quickButton);
-    addAndMakeVisible(automationToggle);
-    addAndMakeVisible(phaseToggle);
-    quickButton.setButtonText(utf8("Rápido"));
+    outMeter.setReadoutVisible(false);
+    outMeter.setHotDb(0.0f);
+    // The row's own tooltip (full name) must work over the meter too.
+    outMeter.setInterceptsMouseClicks(false, false);
+
+    for (auto* c : std::initializer_list<juce::Component*> {
+             &automationToggle, &phaseToggle, &outMeter, &quickButton, &regButton })
+        addAndMakeVisible(c);
 }
 
 void MiniPanelRow::resized()
 {
-    auto r = getLocalBounds().reduced(2);
-    phaseToggle.setBounds(r.removeFromLeft(16).withSizeKeepingCentre(14, 14));
-    automationToggle.setBounds(r.removeFromLeft(16).withSizeKeepingCentre(14, 14));
-    nameLabel.setBounds(r.removeFromLeft(46));
-    regButton.setBounds(r.removeFromRight(34).reduced(0, 2));
+    auto r = getLocalBounds();
+    automationToggle.setBounds(r.removeFromLeft(22).withSizeKeepingCentre(22, 22));
+    phaseToggle.setBounds(r.removeFromLeft(22).withSizeKeepingCentre(22, 22));
+    r.removeFromLeft(6);
+    regButton.setBounds(r.removeFromRight(58).reduced(0, 6));
     r.removeFromRight(4);
-    quickButton.setBounds(r.removeFromRight(38).reduced(0, 2));
+    quickButton.setBounds(r.removeFromRight(24).withSizeKeepingCentre(24, 24));
+    r.removeFromRight(8);
+    gainArea = r.removeFromRight(54);
     r.removeFromRight(6);
-    gainLabel.setBounds(r.removeFromLeft(46));
-    r.removeFromLeft(4);
-    outMeter.setBounds(r.reduced(0, 4));
+    nameArea = r.removeFromLeft(96);
+    r.removeFromLeft(6);
+    meterArea = r;
+    layoutMeter();
+}
+
+void MiniPanelRow::layoutMeter()
+{
+    // Measuring: the progress text takes the top of the meter column and the
+    // bar slims down below it, so the live level never disappears.
+    outMeter.setBounds(display.progress.isEmpty()
+                           ? meterArea.withSizeKeepingCentre(meterArea.getWidth(), 12)
+                           : meterArea.withTrimmedTop(20).withHeight(6));
+}
+
+void MiniPanelRow::paint(juce::Graphics& g)
+{
+    g.setColour(colours::cardOutline.withAlpha(0.5f));
+    g.fillRect(0, 0, getWidth(), 1);
+
+    g.setColour(display.nameColour);
+    g.setFont(juce::Font(juce::FontOptions(14.0f)));
+    g.drawText(display.name, nameArea, juce::Justification::centredLeft, true);
+
+    if (display.progress.isNotEmpty())
+    {
+        g.setColour(colours::info);
+        g.setFont(juce::Font(juce::FontOptions(11.0f)));
+        g.drawText(display.progress, meterArea.withTrimmedTop(5).withHeight(13),
+                   juce::Justification::centredLeft, true);
+    }
+
+    auto gain = gainArea;
+    if (display.tag.isNotEmpty())
+    {
+        gain = gainArea.withTrimmedTop(4).withHeight(15);
+        g.setColour(display.tagColour);
+        g.setFont(juce::Font(juce::FontOptions(10.5f, juce::Font::bold)));
+        g.drawText(display.tag, gainArea.withTrimmedTop(18).withHeight(12),
+                   juce::Justification::centredRight, false);
+    }
+    g.setColour(display.gainColour);
+    g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
+    g.drawText(display.gain, gain, juce::Justification::centredRight, false);
 }
 
 void MiniPanelRow::refresh()
 {
-    nameLabel.setText(shared->displayName(), juce::dontSendNotification);
-    automationToggle.setToggleState(shared->isAutomationOn(), juce::dontSendNotification);
+    const bool on = shared->isAutomationOn();
+    automationToggle.setToggleState(on, juce::dontSendNotification);
     phaseToggle.setToggleState(shared->phaseOn != nullptr && shared->phaseOn->load() > 0.5f,
                                juce::dontSendNotification);
-    refreshRegButton(regButton, *shared);
     const bool drumProfile = dsp::profileFor((int) shared->profile->load()).hitBased;
     const bool measuringNow = shared->measuring.load();
-    // Idle: "Rápido" (fast fixed duration), any profile. Measuring a drum
-    // channel: "Fim" (ends it now). Measuring anything else: hidden.
-    quickButton.setVisible(! measuringNow || drumProfile);
-    quickButton.setButtonText(measuringNow ? utf8("Fim") : utf8("Rápido"));
-    // Red name = overload protection engaged on this channel.
-    nameLabel.setColour(juce::Label::textColourId,
-                        shared->protectionActive.load() ? colours::meterHigh : colours::text);
-    const bool agcActive = std::abs(shared->agcOffsetDb.load()) > 0.05f;
-    gainLabel.setText(
-        formatDb(shared->trimDb != nullptr ? shared->trimDb->load() : 0.0f),
-        juce::dontSendNotification);
-    gainLabel.setColour(juce::Label::textColourId, agcActive ? colours::warning : colours::text);
+    refreshMeasureButtons(regButton, quickButton, *shared);
+
+    const auto signedDb = [](float db)
+    { return (db >= 0.0f ? "+" : "") + juce::String(db, 1); };
+    const float agcDb = shared->agcOffsetDb.load();
+    const bool agcActive = std::abs(agcDb) > 0.05f;
+
+    Display next;
+    next.name = shared->displayName();
+    next.gain = signedDb(shared->trimDb != nullptr ? shared->trimDb->load() : 0.0f);
+    next.nameColour = next.gainColour = on ? colours::text : colours::subtext.withAlpha(0.6f);
+    next.tagColour = colours::subtext;
+
+    // Same priority as the full panel's status column.
+    if (measuringNow)
+    {
+        next.progress = utf8("aguardando sinal…");
+        if (shared->measStarted.load())
+            next.progress = utf8("medindo…")
+                            + (drumProfile ? " " + juce::String((int) shared->measHitCount.load())
+                                                 + " bat."
+                                           : juce::String());
+    }
+    else if (shared->protectionActive.load())
+    {
+        next.tag = "CLIP " + signedDb(shared->protectOffsetDb.load());
+        next.tagColour = next.nameColour = colours::meterHigh;
+    }
+    else if (shared->noSignal.load())
+    {
+        next.tag = "sem sinal";
+        next.tagColour = colours::warning;
+    }
+    else if (! on)
+    {
+        next.tag = "desativado";
+    }
+    else if (agcActive)
+    {
+        next.tag = "AGC " + signedDb(agcDb);
+        next.tagColour = colours::warning;
+    }
+
+    if (! (next == display))
+    {
+        const bool relayout = next.progress.isEmpty() != display.progress.isEmpty();
+        display = next;
+        setTooltip(display.name);
+        if (relayout)
+            layoutMeter();
+        repaint();
+    }
+
+    outMeter.setAlpha(on ? 1.0f : 0.4f);
     outMeter.setLevelLin(shared->peakPostTrim.load(), sourceLive(*shared));
     outMeter.setAgcTint(agcActive);
-    const float target =
-        shared->targetDb != nullptr ? shared->targetDb->load() : dsp::kDefaultTargetDb;
-    outMeter.setHotDb(0.0f);
-    outMeter.setTickDb(target);
+    outMeter.setTickDb(shared->targetDb != nullptr ? shared->targetDb->load()
+                                                   : dsp::kDefaultTargetDb);
 }
 
 MiniPanelView::MiniPanelView(AutoTrimProcessor& processor) : proc(processor)
 {
     measureButton.onClick = [] { measurement::start(registry::measDurationS.load()); };
-
-    expandButton.setButtonText(utf8("⤢"));
-    expandButton.setColour(juce::TextButton::buttonColourId, colours::cardOutline);
-    expandButton.setColour(juce::TextButton::textColourOffId, colours::text);
+    measureButton.setTooltip("Regular ganhos de todos os canais ativos");
+    cancelButton.onClick = [] { measurement::cancel(); };
+    cancelButton.setTooltip(utf8("Cancelar medição"));
     expandButton.onClick = [this] { proc.shared->panelCompact.store(false); };
+    expandButton.setTooltip("Abrir painel completo");
 
     viewport.setViewedComponent(&rowContainer, false);
     viewport.setScrollBarsShown(true, false);
     progressBar.setTextToDisplay(utf8("medindo…"));
 
     styleCaption(lufsCaption, "LUFS");
-    lufsMeter.setUnit(" LUFS");
+    lufsCaption.setFont(juce::Font(juce::FontOptions(12.0f)));
+    lufsMeter.setUnit({}); // the caption already says it
     lufsMeter.setHotDb(dsp::kLufsTargetDb);
     lufsMeter.setTickDb(dsp::kLufsTargetDb);
 
-    for (auto* c : std::initializer_list<juce::Component*> {
-             &measureButton, &expandButton, &progressBar, &viewport, &lufsCaption, &lufsMeter })
+    for (auto* c : std::initializer_list<juce::Component*> { &measureButton, &cancelButton,
+                                                             &expandButton, &progressBar, &viewport,
+                                                             &lufsCaption, &lufsMeter })
         addAndMakeVisible(c);
     progressBar.setVisible(false);
+    cancelButton.setVisible(false);
 }
 
 void MiniPanelView::resized()
 {
-    auto r = getLocalBounds().reduced(10);
-    auto top = r.removeFromTop(30);
-    expandButton.setBounds(top.removeFromRight(30));
-    top.removeFromRight(6);
-    measureButton.setBounds(top);
-    progressBar.setBounds(top);
-    r.removeFromTop(6);
-    auto lufsRow = r.removeFromTop(20);
-    lufsCaption.setBounds(lufsRow.removeFromLeft(44));
-    lufsMeter.setBounds(lufsRow);
-    r.removeFromTop(6);
+    auto r = getLocalBounds().reduced(kMiniMargin);
+    auto top = r.removeFromTop(kMiniTopHeight);
+    expandButton.setBounds(top.removeFromRight(kMiniTopHeight));
+    top.removeFromRight(8);
+    auto measure = top.removeFromLeft(156);
+    measureButton.setBounds(measure);
+    cancelButton.setBounds(measure.removeFromRight(kMiniTopHeight));
+    measure.removeFromRight(4);
+    progressBar.setBounds(measure);
+    top.removeFromLeft(10);
+    lufsCaption.setBounds(top.removeFromLeft(42));
+    lufsMeter.setBounds(top.reduced(0, 7));
+    r.removeFromTop(kMiniTopGap);
     viewport.setBounds(r);
     layoutRows();
 }
@@ -1120,6 +1322,7 @@ void MiniPanelView::refresh()
     progressValue = running ? (double) measurement::progress() : 0.0;
     measureButton.setVisible(! running);
     progressBar.setVisible(running);
+    cancelButton.setVisible(running);
 
     lufsMeter.setLevelLin(dsp::dbToGain(proc.shared->lufsShort.load()), sourceLive(*proc.shared));
 
@@ -1155,8 +1358,12 @@ void MiniPanelView::rebuildRowsIfNeeded()
 
 void MiniPanelView::layoutRows()
 {
-    const int width = juce::jmax(0, viewport.getWidth() - viewport.getScrollBarThickness());
-    rowContainer.setSize(width, (int) rows.size() * kMiniRowHeight);
+    // Only give up width to the scrollbar when there is one.
+    const int contentHeight = (int) rows.size() * kMiniRowHeight;
+    const bool scrolls = contentHeight > viewport.getHeight();
+    const int width = juce::jmax(
+        0, viewport.getWidth() - (scrolls ? viewport.getScrollBarThickness() + 4 : 0));
+    rowContainer.setSize(width, contentHeight);
     int y = 0;
     for (auto& row : rows)
     {
@@ -1168,51 +1375,57 @@ void MiniPanelView::layoutRows()
 //==============================================================================
 PanelView::PanelView(AutoTrimProcessor& processor) : proc(processor)
 {
-    styleTitle(title, utf8("AutoTrim — Painel de Controle"));
-    styleCaption(durationCaption, utf8("Medição — instrumentos (s)"));
-    styleCaption(drumWindowCaption, utf8("Medição — bateria (s)"));
-    styleCaption(peakPctCaption, utf8("Picos frequentes (%)"));
-    styleCaption(maxTrimCaption, utf8("Limite de trim (±)"));
-    styleCaption(listHeader,
-                 utf8("Canal                                     Entrada (cima) / Saída (baixo)"));
+    styleCaption(durationCaption, "Medir instrumentos");
+    styleCaption(drumWindowCaption, "Medir bateria");
+    styleCaption(peakPctCaption, "Picos frequentes");
+    styleCaption(maxTrimCaption, "Limite de trim");
+    for (auto* caption : { &durationCaption, &drumWindowCaption, &peakPctCaption, &maxTrimCaption })
+        caption->setFont(juce::Font(juce::FontOptions(12.5f)));
     styleCaption(emptyLabel, utf8("Nenhum canal registrado. Insira o AutoTrim nos canais da sessão."));
 
-    styleHSlider(durationSlider);
     durationSlider.setRange(1.0, 60.0, 0.5);
-    durationSlider.setTextValueSuffix(" s");
+    styleCompactBar(durationSlider, " s", (double) dsp::kDefaultMeasDurationS);
     durationSlider.setValue(registry::measDurationS.load(), juce::dontSendNotification);
     durationSlider.onValueChange = [this]
     { registry::measDurationS.store((float) durationSlider.getValue()); };
 
-    styleHSlider(drumWindowSlider);
     drumWindowSlider.setRange((double) dsp::kDrumWindowMinS, (double) dsp::kDrumWindowMaxS, 1.0);
-    drumWindowSlider.setTextValueSuffix(" s");
+    styleCompactBar(drumWindowSlider, " s", (double) dsp::kDrumWindowDefaultS);
     drumWindowSlider.setValue(registry::measDrumWindowS.load(), juce::dontSendNotification);
     drumWindowSlider.onValueChange = [this]
     { registry::measDrumWindowS.store((float) drumWindowSlider.getValue()); };
 
-    styleHSlider(peakPctSlider);
     peakPctSlider.setRange((double) dsp::kPeakFrequentPctMin, (double) dsp::kPeakFrequentPctMax, 1.0);
-    peakPctSlider.setTextValueSuffix(" %");
+    styleCompactBar(peakPctSlider, " %", (double) dsp::kDefaultPeakFrequentPct);
     peakPctSlider.setValue(registry::peakFrequentPct.load(), juce::dontSendNotification);
     peakPctSlider.onValueChange = [this]
     { registry::peakFrequentPct.store((int) peakPctSlider.getValue()); };
 
-    styleHSlider(maxTrimSlider);
     maxTrimSlider.setRange(1.0, (double) dsp::kTrimParamRangeDb, 0.5);
-    maxTrimSlider.setTextValueSuffix(" dB");
+    styleCompactBar(maxTrimSlider, " dB", (double) dsp::kDefaultMaxTrimDb);
     maxTrimSlider.setValue(registry::maxTrimDb.load(), juce::dontSendNotification);
     maxTrimSlider.onValueChange = [this]
     { registry::maxTrimDb.store((float) maxTrimSlider.getValue()); };
 
+    // Plain outlined value fields: a partial fill behind the number reads as
+    // a glitch at this size.
+    for (auto* slider : { &durationSlider, &drumWindowSlider, &peakPctSlider, &maxTrimSlider })
+    {
+        slider->setColour(juce::Slider::trackColourId, juce::Colours::transparentBlack);
+        slider->setColour(juce::Slider::textBoxOutlineColourId,
+                          colours::cardOutline.brighter(0.15f));
+        slider->setTooltip("Arraste ou clique duas vezes para voltar ao valor inicial");
+    }
+
     measureButton.onClick = [] { measurement::start(registry::measDurationS.load()); };
     cancelButton.onClick = [] { measurement::cancel(); };
-    cancelButton.setColour(juce::TextButton::buttonColourId, colours::cardOutline);
+    cancelButton.setButtonText("Cancelar");
     cancelButton.setColour(juce::TextButton::textColourOffId, colours::text);
 
     // Zeroing every channel's Ganho discards the whole calibration — confirm
     // first so a mis-click can't wipe the show mid-set.
-    resetButton.setColour(juce::TextButton::buttonColourId, colours::cardOutline);
+    resetButton.setButtonText("Zerar ganhos");
+    resetButton.hoverColour = colours::warning;
     resetButton.setColour(juce::TextButton::textColourOffId, colours::warning);
     resetButton.onClick = []
     {
@@ -1228,34 +1441,31 @@ PanelView::PanelView(AutoTrimProcessor& processor) : proc(processor)
                                      { if (result == 1) measurement::resetAll(); });
     };
 
-    compactButton.setColour(juce::TextButton::buttonColourId, colours::cardOutline);
+    compactButton.setButtonText("Modo compacto");
     compactButton.setColour(juce::TextButton::textColourOffId, colours::text);
     compactButton.onClick = [this] { proc.shared->panelCompact.store(true); };
 
-    progressBar.setTextToDisplay(utf8("medindo… (canais prontos)"));
+    progressBar.setTextToDisplay(utf8("medindo…"));
 
-    styleCaption(lufsCaption, "LUFS (master)");
-    lufsMeter.setUnit(" LUFS");
+    styleCaption(lufsCaption, "LUFS");
+    lufsMeter.setUnit({}); // the caption already says it
     lufsMeter.setHotDb(dsp::kLufsTargetDb);
     lufsMeter.setTickDb(dsp::kLufsTargetDb);
     addAndMakeVisible(lufsCaption);
     addAndMakeVisible(lufsMeter);
 
-    panelToggle.setToggleState(true, juce::dontSendNotification);
-    panelToggle.onClick = [this]
-    {
-        if (! panelToggle.getToggleState())
-            proc.shared->panelMode.store(false);
-    };
+    channelModeButton.setButtonText("Voltar ao modo canal");
+    channelModeButton.setColour(juce::TextButton::textColourOffId, colours::text);
+    channelModeButton.onClick = [this] { proc.shared->panelMode.store(false); };
 
     viewport.setViewedComponent(&rowContainer, false);
     viewport.setScrollBarsShown(true, false);
 
     for (auto* c : std::initializer_list<juce::Component*> {
-             &title, &durationCaption, &drumWindowCaption, &peakPctCaption, &maxTrimCaption,
+             &durationCaption, &drumWindowCaption, &peakPctCaption, &maxTrimCaption,
              &durationSlider, &drumWindowSlider, &peakPctSlider, &maxTrimSlider, &measureButton,
              &cancelButton, &resetButton,
-             &progressBar, &viewport, &emptyLabel, &panelToggle, &compactButton })
+             &progressBar, &viewport, &emptyLabel, &channelModeButton, &compactButton })
         addAndMakeVisible(c);
     progressBar.setVisible(false);
     cancelButton.setVisible(false);
@@ -1263,50 +1473,72 @@ PanelView::PanelView(AutoTrimProcessor& processor) : proc(processor)
 
 void PanelView::resized()
 {
-    auto r = getLocalBounds().reduced(20);
-    title.setBounds(r.removeFromTop(32));
+    auto r = getLocalBounds().reduced(16);
+
+    // Actions + master loudness on one line.
+    auto top = r.removeFromTop(34);
+    auto measure = top.removeFromLeft(180);
+    measureButton.setBounds(measure);
+    cancelButton.setBounds(measure.removeFromRight(72));
+    progressBar.setBounds(measure.withTrimmedRight(6));
+    top.removeFromLeft(8);
+    resetButton.setBounds(top.removeFromLeft(104));
+    top.removeFromLeft(20);
+    lufsCaption.setBounds(top.removeFromLeft(48));
+    lufsMeter.setBounds(top.reduced(0, 9));
     r.removeFromTop(10);
 
-    auto controls = r.removeFromTop(52);
-    const int colW = controls.getWidth() / 4;
-    auto colA = controls.removeFromLeft(colW).withTrimmedRight(10);
-    auto colB = controls.removeFromLeft(colW).withTrimmedRight(10);
-    auto colC = controls.removeFromLeft(colW).withTrimmedRight(10);
-    auto colD = controls;
-    durationCaption.setBounds(colA.removeFromTop(18));
-    durationSlider.setBounds(colA);
-    drumWindowCaption.setBounds(colB.removeFromTop(18));
-    drumWindowSlider.setBounds(colB);
-    peakPctCaption.setBounds(colC.removeFromTop(18));
-    peakPctSlider.setBounds(colC);
-    maxTrimCaption.setBounds(colD.removeFromTop(18));
-    maxTrimSlider.setBounds(colD);
-    r.removeFromTop(12);
-
-    auto actionRow = r.removeFromTop(36);
-    resetButton.setBounds(actionRow.removeFromRight(140));
-    actionRow.removeFromRight(10);
-    measureButton.setBounds(actionRow);
-    cancelButton.setBounds(actionRow.removeFromRight(110));
-    progressBar.setBounds(actionRow.withTrimmedRight(8));
+    // Set-once parameters in a quiet strip: caption + draggable value each.
+    settingsArea = r.removeFromTop(38);
+    auto settings = settingsArea.reduced(12, 7);
+    const std::pair<juce::Label*, juce::Slider*> items[] = {
+        { &durationCaption, &durationSlider },
+        { &drumWindowCaption, &drumWindowSlider },
+        { &peakPctCaption, &peakPctSlider },
+        { &maxTrimCaption, &maxTrimSlider },
+    };
+    const int captionWidths[] = { 124, 92, 108, 94 };
+    constexpr int valueWidth = 70;
+    int used = 4 * valueWidth;
+    for (int w : captionWidths)
+        used += w;
+    const int gap = (settings.getWidth() - used) / 3;
+    for (int i = 0; i < 4; ++i)
+    {
+        items[i].first->setBounds(settings.removeFromLeft(captionWidths[i]));
+        items[i].second->setBounds(settings.removeFromLeft(valueWidth));
+        settings.removeFromLeft(gap);
+    }
     r.removeFromTop(10);
-
-    auto lufsRow = r.removeFromTop(24);
-    lufsCaption.setBounds(lufsRow.removeFromLeft(110));
-    lufsMeter.setBounds(lufsRow.reduced(0, 1));
-    r.removeFromTop(12);
 
     auto bottomRow = r.removeFromBottom(28);
-    compactButton.setBounds(bottomRow.removeFromRight(140));
-    panelToggle.setBounds(bottomRow);
-    r.removeFromBottom(8);
+    compactButton.setBounds(bottomRow.removeFromRight(120));
+    channelModeButton.setBounds(bottomRow.removeFromLeft(150));
+    r.removeFromBottom(10);
 
+    headerArea = r.removeFromTop(18);
     viewport.setBounds(r);
     emptyLabel.setBounds(r.removeFromTop(40));
     layoutRows();
 }
 
-void PanelView::paint(juce::Graphics&) {}
+void PanelView::paint(juce::Graphics& g)
+{
+    g.setColour(colours::card);
+    g.fillRoundedRectangle(settingsArea.toFloat(), 8.0f);
+
+    if (rows.empty())
+        return;
+    g.setColour(colours::subtext);
+    g.setFont(juce::Font(juce::FontOptions(11.0f)));
+    const int left = headerArea.getX(), right = left + rowContainer.getWidth();
+    const auto caption = [&](const juce::String& text, int x)
+    { g.drawText(text, x, headerArea.getY(), 160, 14, juce::Justification::centredLeft, false); };
+    caption("Canal", left + kPanelNameX);
+    caption(utf8("Entrada (E) / Saída (S)"), left + kPanelMeterX);
+    caption("Ganho", right - kPanelGainRight + 42);
+    caption("Preset", right - kPanelPresetRight + 2);
+}
 
 void PanelView::refresh()
 {
@@ -1344,6 +1576,9 @@ void PanelView::rebuildRowsIfNeeded()
         if (i + 1 < channels.size())
             row->onMoveDown = [this, i] { swapOrder(i, i + 1); };
         rowContainer.addAndMakeVisible(*row);
+        // Built before it had a parent: re-sync so the slider textboxes pick
+        // up our LookAndFeel instead of JUCE's default boxed style.
+        row->sendLookAndFeelChange();
         rows.push_back(std::move(row));
     }
     layoutRows();
@@ -1351,8 +1586,13 @@ void PanelView::rebuildRowsIfNeeded()
 
 void PanelView::layoutRows()
 {
-    const int width = juce::jmax(0, viewport.getWidth() - viewport.getScrollBarThickness());
-    rowContainer.setSize(width, (int) rows.size() * kRowHeight);
+    // Only give up width to the scrollbar when there is one.
+    const int contentHeight = (int) rows.size() * kRowHeight;
+    const bool scrolls = contentHeight > viewport.getHeight();
+    const int width = juce::jmax(
+        0, viewport.getWidth() - (scrolls ? viewport.getScrollBarThickness() + 6 : 0));
+    rowContainer.setSize(width, contentHeight);
+    repaint(); // the header captions follow the row width
     int y = 0;
     for (auto& row : rows)
     {

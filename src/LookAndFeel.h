@@ -68,8 +68,10 @@ public:
         return juce::Font(juce::FontOptions(15.0f, juce::Font::bold));
     }
 
-    juce::Font getComboBoxFont(juce::ComboBox&) override
+    juce::Font getComboBoxFont(juce::ComboBox& box) override
     {
+        if (box.getName() == "row")
+            return juce::Font(juce::FontOptions(12.0f));
         return juce::Font(juce::FontOptions(16.0f));
     }
 
@@ -120,10 +122,15 @@ public:
         g.strokePath(bg, juce::PathStrokeType(thickness, juce::PathStrokeType::curved,
                                               juce::PathStrokeType::rounded));
 
-        if (sliderPos > 0.0f)
+        // Panel-row knobs fill from 0 dB (their centre) outwards, so a boost
+        // and a cut read as opposite sides at a glance.
+        const float from =
+            slider.getName() == "row" ? (startAngle + endAngle) * 0.5f : startAngle;
+        if (std::abs(angle - from) > 0.001f)
         {
             juce::Path arc;
-            arc.addCentredArc(cx, cy, radius, radius, 0.0f, startAngle, angle, true);
+            arc.addCentredArc(cx, cy, radius, radius, 0.0f, juce::jmin(from, angle),
+                              juce::jmax(from, angle), true);
             g.setColour(fill);
             g.strokePath(arc, juce::PathStrokeType(thickness, juce::PathStrokeType::curved,
                                                    juce::PathStrokeType::rounded));

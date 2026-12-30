@@ -34,6 +34,9 @@ public:
     // target, it's just what's arriving).
     void setPeakHoldEnabled(bool shouldHold) { peakHoldEnabled = shouldHold; }
     void setUnit(const juce::String& newUnit) { unit = newUnit; }
+    // Off: no numeric gutter, the bar takes the whole width and every mark
+    // stays inside it (compact rows, where pixels are scarce).
+    void setReadoutVisible(bool shouldShow) { readoutVisible = shouldShow; }
     // Yellow fill while an AGC correction is acting on this channel.
     void setAgcTint(bool shouldTint);
     void paint(juce::Graphics& g) override;
@@ -47,6 +50,7 @@ private:
     float tickDb = -10.0f;
     bool tickVisible = true;
     bool peakHoldEnabled = true;
+    bool readoutVisible = true;
     juce::String unit { " dB" };
     // Console-style readability: peak-hold marker (compare against the target
     // calmly) and a slow-refresh numeric readout.
@@ -126,8 +130,40 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> profileAttachment;
 };
 
-// One row of the panel's channel list.
-class PanelRow : public juce::Component
+// Vector-drawn icon button for the panel views: never depends on a font
+// having the glyph, and each control has its own recognisable shape.
+class MiniIconButton : public juce::Button
+{
+public:
+    enum class Icon { power, phase, expand, cancel, bolt, check };
+
+    explicit MiniIconButton(Icon iconToDraw) : juce::Button({}), icon(iconToDraw) {}
+    void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
+    void setIcon(Icon newIcon)
+    {
+        if (icon != newIcon)
+        {
+            icon = newIcon;
+            repaint();
+        }
+    }
+
+private:
+    Icon icon;
+};
+
+// Quiet outlined button for secondary actions: the per-row one repeats on
+// every channel, so it only lights up under the mouse.
+class MiniOutlineButton : public juce::TextButton
+{
+public:
+    void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
+    juce::Colour hoverColour { colours::accent };
+};
+
+// One row of the panel's channel list: include/polarity icons, identity with
+// the channel's state under it, in/out meters, Ganho knob, preset, measure.
+class PanelRow : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit PanelRow(std::shared_ptr<ChannelShared> channel);
@@ -140,47 +176,68 @@ public:
     std::function<void()> onMoveUp, onMoveDown;
 
 private:
-    juce::Label nameLabel, profileLabel, statusLabel;
+    juce::String name, subline;
+    juce::Colour nameColour, sublineColour;
+    juce::Rectangle<int> nameArea, meterLabelArea;
     MeterBar meter, outMeter;
-    juce::TextButton regButton;
-    // Dual-purpose, state-driven like ChannelView's: idle shows "Rápido"
-    // (fast fixed duration/window); measuring a drum channel shows "Fim"
-    // (ends it now with whatever was captured — real cancel, discarding the
-    // capture, stays on regButton's "X").
-    juce::TextButton quickButton;
+    MiniOutlineButton regButton; // "Regular" / "Cancelar" while measuring
+    // Dual-purpose, state-driven: idle shows a bolt (fast fixed
+    // duration/window); measuring a drum channel shows a check (ends it now
+    // with whatever was captured — real cancel stays on regButton).
+    MiniIconButton quickButton { MiniIconButton::Icon::bolt };
     // ArrowButton paints a triangle Path — no font, so it never truncates to
     // "…" the way a tiny text button does. Direction: 0.75 = up, 0.25 = down.
     juce::ArrowButton moveUpButton { "up", 0.75f, colours::subtext };
     juce::ArrowButton moveDownButton { "down", 0.25f, colours::subtext };
     juce::Slider trimKnob;
     juce::ComboBox presetBox;
-    juce::ToggleButton automationToggle, phaseToggle;
+    MiniIconButton automationToggle { MiniIconButton::Icon::power };
+    MiniIconButton phaseToggle { MiniIconButton::Icon::phase };
 };
 
-// Compact-panel row: name, calibrated Ganho value (read-only, no knob — this
-// view is for glancing during the show, not adjusting), post-trim meter.
-class MiniPanelRow : public juce::Component
+// Compact-panel row: include/polarity icons, name, post-trim meter, the
+// calibrated Ganho (read-only, no knob — this view is for glancing during the
+// show, not adjusting) with the channel's state under it, measure buttons.
+class MiniPanelRow : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     explicit MiniPanelRow(std::shared_ptr<ChannelShared> channel);
     void resized() override;
+    void paint(juce::Graphics& g) override;
     void refresh();
 
     std::shared_ptr<ChannelShared> shared;
 
 private:
-    juce::Label nameLabel, gainLabel;
+    // Everything paint() draws; compared on refresh to repaint only on change.
+    struct Display
+    {
+        juce::String name, gain, tag, progress;
+        juce::Colour nameColour, gainColour, tagColour;
+        bool operator==(const Display& o) const
+        {
+            return name == o.name && gain == o.gain && tag == o.tag && progress == o.progress
+                   && nameColour == o.nameColour && gainColour == o.gainColour
+                   && tagColour == o.tagColour;
+        }
+    };
+
+    void layoutMeter();
+
+    Display display;
+    juce::Rectangle<int> nameArea, meterArea, gainArea;
     MeterBar outMeter;
-    juce::TextButton regButton;
+    MiniOutlineButton regButton; // "Regular" / "Cancelar" while measuring
     // Dual-purpose, state-driven like the full panel row's: idle shows
-    // "Rápido" (fast fixed duration/window); measuring a drum channel shows
-    // "Fim" (ends it now — real cancel, discarding the capture, stays on
-    // regButton's "X").
-    juce::TextButton quickButton;
+    // a bolt (fast fixed duration/window); measuring a drum channel shows a
+    // check (ends it now — real cancel, discarding the capture, stays on
+    // regButton).
+    MiniIconButton quickButton { MiniIconButton::Icon::bolt };
     // Quick include/exclude from "Regular ganhos de todos os canais", and
     // polarity invert, without leaving the compact view — mirror the full
     // panel row's automationToggle/phaseToggle.
-    juce::ToggleButton automationToggle, phaseToggle;
+    MiniIconButton automationToggle { MiniIconButton::Icon::power };
+    MiniIconButton phaseToggle { MiniIconButton::Icon::phase };
 };
 
 // Minimal panel for piloting the live show: measure button + one meter per
@@ -198,7 +255,9 @@ private:
     void layoutRows();
 
     AutoTrimProcessor& proc;
-    juce::TextButton measureButton { "Regular ganhos" }, expandButton;
+    juce::TextButton measureButton { "Regular todos" };
+    MiniIconButton cancelButton { MiniIconButton::Icon::cancel };
+    MiniIconButton expandButton { MiniIconButton::Icon::expand };
     juce::Label lufsCaption;
     MeterBar lufsMeter;
     double progressValue = 0.0;
@@ -206,6 +265,7 @@ private:
     juce::Viewport viewport;
     juce::Component rowContainer;
     std::vector<std::unique_ptr<MiniPanelRow>> rows;
+    juce::TooltipWindow tooltips { this };
 };
 
 // Panel view: global settings, mass measurement, live channel list.
@@ -220,20 +280,22 @@ public:
 private:
     AutoTrimProcessor& proc;
 
-    juce::Label title, durationCaption, drumWindowCaption, peakPctCaption, maxTrimCaption,
-        listHeader, emptyLabel, lufsCaption;
+    juce::Label durationCaption, drumWindowCaption, peakPctCaption, maxTrimCaption, emptyLabel,
+        lufsCaption;
+    juce::Rectangle<int> settingsArea, headerArea;
     MeterBar lufsMeter;
     juce::Slider durationSlider, drumWindowSlider, peakPctSlider, maxTrimSlider;
-    juce::TextButton measureButton { "Regular ganhos de todos os canais" };
-    juce::TextButton cancelButton { "Cancelar" };
-    juce::TextButton resetButton { "Zerar ganhos" };
-    juce::TextButton compactButton { "Modo compacto" };
+    juce::TextButton measureButton { "Regular todos" };
+    MiniOutlineButton cancelButton;
+    MiniOutlineButton resetButton;
+    MiniOutlineButton compactButton;
     double progressValue = 0.0;
     juce::ProgressBar progressBar { progressValue };
     juce::Viewport viewport;
     juce::Component rowContainer;
     std::vector<std::unique_ptr<PanelRow>> rows;
-    juce::ToggleButton panelToggle { "Modo painel (desmarque para voltar ao modo canal)" };
+    MiniOutlineButton channelModeButton;
+    juce::TooltipWindow tooltips { this };
 
     void rebuildRowsIfNeeded();
     void layoutRows();

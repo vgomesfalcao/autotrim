@@ -31,7 +31,7 @@ Target, trim, automação, rider, AGC e Clip Guard são **parâmetros do host** 
 
 ## Medição de ganho
 
-No painel, configure a **duração da medição** (padrão 5 s) e o **limite de trim ±dB** (padrão ±36, ajustável até ±60) e clique em **"Regular ganhos de todos os canais"**.
+No painel, configure a **duração da medição** (padrão 5 s) e o **limite de trim ±dB** (padrão ±36, ajustável até ±60) e clique em **"Regular todos"**.
 
 A medição é **armada por canal**: cada canal fica "aguardando sinal" e a janela só começa a contar quando o sinal chega nele — fontes que tocam em momentos isolados (tons, surdo) são capturadas quando tocarem. Em canais de instrumento/voz a medição arma no limiar de **Sensibilidade do canal** (Avançado); canais de **bateria armam de outra forma** (ver abaixo).
 
@@ -44,7 +44,7 @@ Há **dois modos de medição, com parâmetros independentes no painel**, mais u
 - **Instrumentos (contínuos)** — medem por uma **janela em segundos** (padrão 5 s) que só conta enquanto há sinal acima da Sensibilidade: a média dos picos de blocos de 0.5 s.
 - **Bateria (percussivos)** — medem por uma **janela de escuta** (padrão 60 s, ajustável de 20 a 120 s no campo "Medição — bateria (s)" do painel), não por contagem de batidas. Uma fonte como o tom pode entrar só no primeiro refrão da música; uma meta de "N batidas" fecharia em cima do vazamento do resto do kit antes de o tom tocar, ou exigiria um número de batidas irreal. No **modo pico** (padrão) esperar a janela é seguro: o toque direto é, por construção, o som mais alto naquele microfone, então vazamento nunca vence — só precisa de tempo para acontecer. Uma batida solitária muito mais alta que as demais (esbarrão no mic, baqueta na borda) não vira sozinha a referência — precisa de uma segunda batida próxima que a corrobore, senão o pico seguinte é usado. No **modo média**, o nível ainda usa a **média com gate dos picos das batidas** (estilo BS.1770): batidas mais de 6 dB abaixo da referência — o P90 das batidas, ou o 2º hit mais forte quando há poucas — são vazamento/ghost notes e ficam fora da média.
   - **Armagem relativa ao próprio ruído do canal**: em vez de um limiar fixo em dBFS, a bateria arma **15 dB acima do piso do próprio canal** (vazamento sustentado + ruído de fundo, medido continuamente, não só durante a medição). Mudar o ganho do pré-amp antes do AutoTrim desloca o piso e as batidas juntos — a decisão não muda. Um canal só com ruído nunca arma e termina "sem sinal", sem aplicar ganho nenhum.
-  - **Botão "Concluir agora"** (no plugin do canal e na linha do painel) encerra a janela na hora com o que já foi capturado, sem esperar o resto do tempo — útil assim que o tom tocar o suficiente. No modo compacto, o mesmo botão que mede/cancela vira "Fim" durante uma medição de bateria; cancelar de verdade (descartando a captura) continua disponível no painel completo.
+  - **Botão "Concluir agora"** (no plugin do canal e na linha do painel) encerra a janela na hora com o que já foi capturado, sem esperar o resto do tempo — útil assim que o tom tocar o suficiente. No painel e no modo compacto ele é o ícone **✓** na linha do canal; **"Cancelar"**, ao lado, descarta a captura.
 
 ### Média vs pico mais alto
 
@@ -66,8 +66,8 @@ Vale só no modo **média** (o modo pico já calibra pelo mais alto). Depois de 
 
 ### Regulagem individual e reset
 
-- Além do "Regular ganhos de todos os canais", há regulagem individual: botão **"Regular ganho"** no plugin do canal e botão **"Reg"** em cada linha do painel/modo compacto. Numa medição de bateria em andamento, o mesmo botão vira **"Concluir agora"** e encerra a janela na hora com o que já foi capturado.
-- **"Regular rápido"** (plugin do canal) / **"Rápido"** (linha do painel e modo compacto) — mede numa janela curta fixa (2 s contínuo, 5 s bateria) em vez da configurada no painel. Para fontes que respondem com frequência (bumbo, caixa, voz, e outras onde o sinal chega rápido e repetido), a janela padrão é tempo desperdiçado; esse botão mede rápido mesmo assim. Some durante uma medição em andamento que não seja de bateria (aí só "Cancelar" está disponível).
+- Além do "Regular todos", há regulagem individual: botão **"Regular ganho"** no plugin do canal e botão **"Regular"** em cada linha do painel/modo compacto, que vira **"Cancelar"** enquanto o canal está medindo.
+- **"Regular rápido"** (plugin do canal) / ícone **⚡** (linha do painel e modo compacto) — mede numa janela curta fixa (2 s contínuo, 5 s bateria) em vez da configurada no painel. Para fontes que respondem com frequência (bumbo, caixa, voz, e outras onde o sinal chega rápido e repetido), a janela padrão é tempo desperdiçado; esse botão mede rápido mesmo assim. Some durante uma medição em andamento que não seja de bateria (aí só "Cancelar" está disponível).
 - O botão **"Zerar ganhos"** no painel coloca o Ganho de todos os canais em 0 dB e limpa rider/AGC/proteção (com **confirmação**, para um clique errado não apagar a calibração no meio da live).
 
 ## Modos automáticos ao vivo
@@ -109,7 +109,7 @@ Desligável em Avançado. Se a saída passar de **0 dBFS** (clip digital real) *
 - **Lista de canais** — nível de entrada (pré-trim) ao vivo, trim atual, perfil do rider e toggle de automação de cada canal. O medidor de entrada **não tem peak-hold**; a leitura numérica fica em uma **calha escura fixa à direita da barra**.
 - **Ordem** — definida pelas setinhas **▲▼**, salva por canal (ver [Ordem da lista](#ordem-da-lista)).
 - **Reset** — "Zerar ganhos" (com confirmação) zera o Ganho de todos os canais e limpa rider/AGC/proteção.
-- **Modo compacto** — mostra o Ganho calibrado de cada canal como **valor somente leitura** (sem knob — é uma tela para acompanhar a live, não para ajustar), em amarelo quando o AGC está corrigindo, com o nome em vermelho quando o Clip Guard atua. Cada linha também tem os toggles de **Automação** e **Fase invertida**, e os botões **Reg/X** (regular/cancelar) e **Rápido/Fim** (regulagem rápida / concluir agora em bateria) — a mesma regulagem individual do painel completo, sem precisar expandir.
+- **Modo compacto** — mostra o Ganho calibrado de cada canal como **valor somente leitura** (sem knob — é uma tela para acompanhar a live, não para ajustar), em amarelo quando o AGC está corrigindo, com o nome em vermelho quando o Clip Guard atua e o estado do canal (CLIP, AGC, sem sinal, desativado) embaixo do ganho. Cada linha também tem os ícones de **canal ativo** e **fase invertida (Ø)**, e os botões **Regular/Cancelar** e **⚡/✓** (regulagem rápida / concluir agora em bateria) — a mesma regulagem individual do painel completo, sem precisar expandir.
 
 ## Avançado (parâmetros por canal)
 
